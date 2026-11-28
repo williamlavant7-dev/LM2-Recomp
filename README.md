@@ -6,35 +6,50 @@
 > this for myself as a fan of the game, and sharing it is a courtesy. If you don't trust code written by AI, that is
 > your right; you can simply ignore this project. As with anything on the internet, you run it at your own discretion.
 
-**LM2 Recomp** is a static recompilation of *Donkey Kong Country Returns HD* (Nintendo Switch, 2025) into a native
-Windows application. The game's code is translated ahead of time into native code, built on your own machine from
-your own game files, and runs with its graphics on Vulkan.
+**LM2 Recomp** is a static recompilation of *Luigi's Mansion 2 HD* (Nintendo Switch, 2024) into a native Windows
+application. The game's code is translated ahead of time into native code, built on your own PC from your own game
+files, and runs with its graphics on Vulkan. No emulator.
 
 > [!NOTE]
-> **Status: early beta, Windows only for now.** The title screen, the world map and the levels play at 60 fps.
-> There is no download to play yet: setting up your game files still needs building from source (below). A
-> ready-to-play download comes once the start screen can set up DKCR's files for you.
+> **Status: beta, Windows only.** Story mode and ScareScraper (solo) are playable.
+
+## Download and play (Windows)
+
+1. Download **LM2.Recomp-<version>-windows.zip** from [Releases](../../releases/latest) and unzip it somewhere you
+   can write to (Documents, Desktop or a games folder, not Program Files). The zip holds an `LM2 Recomp` folder with
+   `vacuum.exe`, `HOW TO PLAY.txt` and a `files` folder in it.
+2. Double-click **vacuum.exe** in that `LM2 Recomp` folder.
+3. The first time, the start screen asks for your own game files: pick the folder that has the `exefs` and `romfs`
+   folders in it. It copies them into `files` and builds the game code from them, once (20 to 60 minutes).
+4. Press **PLAY**.
+
+Your saves, settings (`lm2recomp.ini`), recordings and the shader cache stay in the `files` folder. For a bug report,
+attach `files\lm2recomp.log`.
 
 ## What works
 
-- Boots to the title screen, the world map and the levels; plays at 60 fps on a modern PC.
-- Controllers through SDL 3, including DualSense and Xbox controllers.
-- Saves, the HUD and the menus.
-- Video recording: **F8** starts and stops it (or Settings > Recording). Videos (MP4, with sound, without the menu)
-  go to the `recordings` folder; quality, frame rate and sound are in the Recording tab.
+- Story mode and ScareScraper (solo), with saves, the HUD and the menus.
+- **Frame rate** setting: 30, 60, 120, 144, 240 or 360 fps, at the game's normal speed (Settings > Video).
+- Resolution from 720p up to 8K, and Dynamic resolution.
+- Controllers through SDL 3 (DualSense, Xbox and more) and the keyboard, with Switch button positions.
+- Video recording: **F8** starts and stops it (or Settings > Recording).
+- RomFS mods (from Beta 1.3): put each mod in `files\mods\<mod name>\romfs`, and turn them on and off in
+  Settings > Mods.
 
 Known issues:
-- Some objects can pop in for a moment the first time a level starts, while its shaders are prepared. It gets better
+- Some objects can pop in for a moment the first time a scene starts, while its shaders are prepared. It gets better
   the more you play: prepared shaders are kept in the `cache` folder.
+- ScareScraper online and local multiplayer don't work yet.
 - Only Windows is tested. The macOS, Linux, Android and iOS code from LAS Recomp is still here, renamed but untested.
 
 ## System requirements
 
 - Windows 10 or 11, x86-64, a CPU with AVX2 (Intel Haswell / 2013 or newer, AMD Zen or newer)
 - A GPU with Vulkan 1.3 (NVIDIA, AMD or Intel, with a current driver)
-- Your own game files of *Donkey Kong Country Returns HD* for Switch: the `exefs` and `romfs` folders
+- About 8 GB of free space
+- Your own game files of *Luigi's Mansion 2 HD* for Switch: the `exefs` and `romfs` folders
 
-## Building and playing (Windows)
+## Building from source (Windows)
 
 1. One-time setup, in PowerShell from the repository's folder:
    `powershell -ExecutionPolicy Bypass -File tools\setup_windows.ps1`. It installs MSYS2 (clang, make, SDL 3,
@@ -44,19 +59,18 @@ Known issues:
 3. From an MSYS2 UCRT64 shell (or Git Bash with `export PATH="/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH"`):
    `make gen` (recompiles the game's code from your files into `generated/`), then `make -j`.
 4. `tools/windows_play_folder.sh <your game files folder>` puts together a **LM2 Recomp** folder beside the
-   repository: `lm2recomp.exe`, the game code and every DLL it needs, with links to your game files. Double-click
-   `lm2recomp.exe` to play. Run the script again after each build; your saves and settings stay in that folder.
+   repository: `vacuum.exe` and a `files` folder with the program, the game code and every DLL it needs, with links
+   to your game files. Run the script again after each build; your saves and settings stay in that folder.
+5. The release zip: `make dist` (needs `make deps-windows`, `make gen-helper` and `tools/fetch_zig.sh` first).
 
 More detail: [docs/BUILD-windows.md](docs/BUILD-windows.md).
-
-Where files live: everything (saves, settings in `lm2recomp.ini`, the shader cache) is in the **LM2 Recomp** folder,
-next to `lm2recomp.exe`. For a bug report, attach `lm2recomp.log` from that folder.
 
 ## Credits
 
 **LAS Recomp** - LM2 Recomp is built on [LAS Recomp](https://github.com/peiikai/LASRecomp) by **Peiikai**, the
 static recompilation of *The Legend of Zelda: Link's Awakening* for Switch: its recompiler, its Switch host and its
-NVN graphics on Metal and Vulkan are what this project adapts to *Donkey Kong Country Returns HD*. Huge thanks to
+NVN graphics on Metal and Vulkan are what this project adapts to *Luigi's Mansion 2 HD* (by way of its
+port to *Donkey Kong Country Returns HD*, DKCR Recomp). Huge thanks to
 Peiikai and LAS Recomp's contributors, listed here as in LAS Recomp's own credits.
 
 **LAS Recomp's contributors** (GitHub handles, in order of first contribution):
@@ -105,8 +119,8 @@ changes) in `third_party/LAS-Randomizer` under the MIT license. Huge thanks to i
 - **ProfessorLaw** - additional programming
 - and everyone who has reported bugs, given feedback or contributed to LAS-Randomizer
 
-**Community mods** - some options re-implement ideas from these GameBanana mods (re-implemented in the recomp;
-none of their files are used):
+**Community mods** - some of LAS Recomp's options re-implement ideas from these GameBanana mods (re-implemented in
+the recomp; none of their files are used):
 - **360 Controls (And More!)** by Owen_Splat - 360-degree movement, blur removal (blur removal patch by theboy181)
   (https://gamebanana.com/mods/659802)
 - **XBOX UI** by fellow_demo - Xbox button prompts (https://gamebanana.com/mods/540069)
@@ -166,9 +180,9 @@ none of their files are used):
 
 ## Legal
 
-LM2 Recomp is a fan project. It is not affiliated with, endorsed by or sponsored by Nintendo. *Donkey Kong* and
-*Donkey Kong Country Returns* are trademarks of Nintendo. No game files, game code, assets or fonts are included - not in
-this repository and not in any release. You must provide your own legally obtained copy of the game files to play.
+LM2 Recomp is a fan project. It is not affiliated with, endorsed by or sponsored by Nintendo. *Luigi's Mansion* is a
+trademark of Nintendo. No game files, game code, assets or fonts are included - not in this repository and not in
+any release. You need your own game files to play.
 
 ## License
 
