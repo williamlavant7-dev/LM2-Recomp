@@ -127,6 +127,8 @@ static int mods_find(char ***out) {
         if (e->d_name[0] == '.' || e->d_name[0] == '_') continue;
         char p[1400];
         struct stat st;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (stat(p, &st) != 0 || !S_ISDIR(st.st_mode)) continue;  // (a file: HOW TO ADD MODS.txt, a mod's zip)
         snprintf(p, sizeof p, "%s/%s/romfs", dir, e->d_name);
         if (stat(p, &st) != 0 || !S_ISDIR(st.st_mode)) {
             LOG("[fs] mods: %s has no romfs folder inside, skipped\n", e->d_name);
