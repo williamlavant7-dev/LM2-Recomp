@@ -21,6 +21,7 @@
 #include "../game_addresses.h"
 #include "../paths.h"
 #include "../romfs_build.h"
+#include "../settings.h"
 #include "../ui/menu.h"
 
 #define FS_PATH_NOT_FOUND MAKE_RESULT(2, 1)
@@ -111,10 +112,57 @@ static void base_close(void) {
 }
 
 // RomFS mods: mods/<mod name>/romfs/ in the data folder, laid over the game's files in name order (a later name wins
-// where two change the same file). A folder whose name starts with "." or "_" is skipped (turned off).
-// LARECOMP_NO_MODS=1: none.
+// where two change the same file). A folder whose name starts with "." or "_", or turned off in the Mods tab
+// (settings_mod_off), is skipped. LARECOMP_NO_MODS=1: none.
+static char g_mods_used[2048];  // the mods this boot laid over the game's files, "|" between them (fs_mods_used)
+const char *fs_mods_used(void) { return g_mods_used; }
+
+static int count_files(const char *path, int depth) {
+    DIR *d = depth < 32 ? opendir(path) : NULL;
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[1400];
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s", path, e->d_name);
+        if (stat(p, &st) != 0) continue;
+        n += S_ISDIR(st.st_mode) ? count_files(p, depth + 1) : S_ISREG(st.st_mode);
+    }
+    closedir(d);
+    return n;
+}
+
+// The Mods tab: every folder in mods/ (on or off), in name order
+int fs_mods_list(FsMod *out, int max) {
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%s/mods", rt_data_root());
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) && n < max) {
+        if (e->d_name[0] == '.') continue;
+        char p[1400];
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (stat(p, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        FsMod *m = &out[n++];
+        snprintf(m->name, sizeof m->name, "%s", e->d_name);
+        snprintf(p, sizeof p, "%s/%s/romfs", dir, e->d_name);
+        m->romfs = stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+        m->files = m->romfs ? count_files(p, 0) : 0;
+    }
+    closedir(d);
+    for (int i = 1; i < n; i++)
+        for (int j = i; j > 0 && strcasecmp(out[j - 1].name, out[j].name) > 0; j--) { FsMod t = out[j]; out[j] = out[j - 1], out[j - 1] = t; }
+    return n;
+}
+
 static int mods_find(char ***out) {
     *out = NULL;
+    g_mods_used[0] = 0;
     if (getenv("LARECOMP_NO_MODS")) return 0;
     char dir[1100];
     snprintf(dir, sizeof dir, "%s/mods", rt_data_root());
@@ -124,7 +172,7 @@ static int mods_find(char ***out) {
     int n = 0;
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (e->d_name[0] == '.' || e->d_name[0] == '_') continue;
+        if (e->d_name[0] == '.' || e->d_name[0] == '_' || settings_mod_off(e->d_name)) continue;
         char p[1400];
         struct stat st;
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
@@ -136,6 +184,8 @@ static int mods_find(char ***out) {
         }
         list = realloc(list, sizeof *list * (n + 1));
         list[n++] = strdup(p);
+        size_t u = strlen(g_mods_used);
+        snprintf(g_mods_used + u, sizeof g_mods_used - u, "%s%s", u ? "|" : "", e->d_name);
     }
     closedir(d);
     for (int i = 1; i < n; i++)  // (name order, without case)

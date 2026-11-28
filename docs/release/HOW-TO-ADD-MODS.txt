@@ -11,9 +11,10 @@ Put each mod in its own folder here, with a "romfs" folder inside it:
 A file in a mod's romfs folder is used instead of the game's file at the same place. New files are added. Your own
 game files are never changed.
 
-- Turn a mod off: put _ in front of its folder name (for example "_My Mod").
+- Turn mods on and off in Settings > Mods. In game, press "Restart game to apply" there. You can also put _ in front
+  of a mod's folder name (for example "_My Mod") to turn it off.
 - Two mods that change the same file: the one whose name comes later (A to Z) wins.
-- Close the game before adding or removing mods.
+- New mods show up in Settings > Mods. They're used from the next time the game starts.
 
 Only RomFS mods (game data: models, textures, text, sounds) work. Mods that change the game's code (exefs) don't.
 

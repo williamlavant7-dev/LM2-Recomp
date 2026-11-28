@@ -234,6 +234,7 @@ void settings_load(void) {
         else if (!strcmp(key, "record_sound")) g_settings.rec_audio = atoi(val) != 0;
         else if (!strcmp(key, "record_dot")) g_settings.rec_dot = atoi(val) != 0;
         else if (!strcmp(key, "record_folder")) snprintf(g_settings.rec_dir, sizeof g_settings.rec_dir, "%s", val);
+        else if (!strcmp(key, "mods_off")) snprintf(g_settings.mods_off, sizeof g_settings.mods_off, "%s", val);
         else if (!strcmp(key, "record_codec")) g_settings.rec_codec = !strcmp(val, "hevc");
         else if (!strcmp(key, "record_encoder")) {
             static const char *const e[] = {"auto", "nvenc", "amf", "qsv", "mediafoundation", "software", "mpeg4"};
@@ -366,6 +367,33 @@ void settings_load(void) {
     LOG("[settings] loaded %s\n", SETTINGS_FILE);
 }
 
+// The Mods tab's off list: folder names with "|" between them ("|" can't be in a Windows folder name)
+bool settings_mod_off(const char *name) {
+    size_t n = strlen(name);
+    for (const char *p = g_settings.mods_off; *p;) {
+        const char *e = strchr(p, '|');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len == n && !strncmp(p, name, n)) return true;
+        if (!e) break;
+        p = e + 1;
+    }
+    return false;
+}
+void settings_mod_set(const char *name, bool on) {
+    char out[sizeof g_settings.mods_off] = "";
+    size_t n = strlen(name), used = 0;
+    for (const char *p = g_settings.mods_off; *p;) {  // (the list without it)
+        const char *e = strchr(p, '|');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len && !(len == n && !strncmp(p, name, n)) && used + len + 2 < sizeof out)
+            used += (size_t)snprintf(out + used, sizeof out - used, "%s%.*s", used ? "|" : "", (int)len, p);
+        if (!e) break;
+        p = e + 1;
+    }
+    if (!on && used + n + 2 < sizeof out) snprintf(out + used, sizeof out - used, "%s%s", used ? "|" : "", name);
+    snprintf(g_settings.mods_off, sizeof g_settings.mods_off, "%s", out);
+}
+
 void settings_save(void) {
 #if PLAT_TOUCH
     // Written to larecomp.ini.tmp, then put in its place: a phone ends apps in the background at any moment (the app
@@ -403,6 +431,7 @@ void settings_save(void) {
         int si = g_settings.rec_size >= 1 && g_settings.rec_size < 5 ? g_settings.rec_size : 3;
         int ki = g_settings.rec_audio_kbps >= 0 && g_settings.rec_audio_kbps < 4 ? g_settings.rec_audio_kbps : 1;
         fprintf(f, "record_folder = %s\n", g_settings.rec_dir);
+        fprintf(f, "mods_off = %s\n", g_settings.mods_off);
         fprintf(f, "record_codec = %s\n", g_settings.rec_codec == 1 ? "hevc" : "h264");
         fprintf(f, "record_encoder = %s\n", e[ei]);
         if (bi) fprintf(f, "record_bitrate = %d\n", m[bi]); else fprintf(f, "record_bitrate = auto\n");

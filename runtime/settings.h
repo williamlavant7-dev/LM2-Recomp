@@ -59,6 +59,7 @@ typedef struct {
     int rec_cq;          // Quality (CQ): constant quality 1..51, lower is sharper and bigger
     int rec_speed;       // Speed / Size: 0 Fastest, 1 Fast, 2 Balanced, 3 Smallest (the encoder's preset)
     char rec_prefix[64]; // the start of a video's file name (the date and time follow)
+    char mods_off[2048]; // mod folders turned off in the Mods tab, "|" between them (services/fs.c mods_find)
     int rec_size;        // the video's height (16:9): 1 2160, 2 1440, 3 1080, 4 720 (0: the window's in older files: 1080)
     int rec_container;   // 0 MP4, 1 MKV
     int rec_audio_kbps;  // 0 128, 1 192, 2 256, 3 320 kbit/s
@@ -117,6 +118,14 @@ const char *touch_control_name(int i);  // the on-screen controls' ini names (to
 
 void settings_load(void);
 void settings_save(void);
+// A mod folder (its name in mods/) turned off in the Mods tab; on / off sets it (saved by the caller)
+bool settings_mod_off(const char *name);
+void settings_mod_set(const char *name, bool on);
+// The folders in mods/ (services/fs.c), in name order: romfs - it has a romfs folder (only then it's used); files - in it
+typedef struct { char name[256]; bool romfs; int files; } FsMod;
+int fs_mods_list(FsMod *out, int max);
+// the mods the running game uses ("|" between them; "" before the game opened its files or with none)
+const char *fs_mods_used(void);
 // At device init: the defaults that depend on the GPU. integrated (Vulkan: an integrated GPU; never on macOS): plain
 // bilinear upscaling instead of the sharp upscaler, whose pass at the window's size costs as much as the game's frame
 // there (UHD 770: FSR 1 + SMAA 8 ms of GPU per frame at 1080p, 20 ms at 4K), and Dynamic resolution instead of Match

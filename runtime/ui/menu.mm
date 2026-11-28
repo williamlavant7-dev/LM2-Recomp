@@ -999,6 +999,64 @@ static void tab_recording(void) {
 
 extern "C" void rt_request_reboot(int kind);  // runtime/main.c (rt.h's RT_REBOOT_GAME / RT_REBOOT_TITLE)
 
+// Mods (services/fs.c mods_find): each folder in mods/ with its on / off (settings_mod_off). The game lays mods over its
+// files when it starts, so in game a change needs a restart (the same as the bar's Reset); on the start screen it
+// applies at PLAY. The folder is read again every 2 s while the tab is open (mods dropped in meanwhile).
+static void tab_mods(bool in_game) {
+    static FsMod mods[64];
+    static int n = -1;
+    static double scanned;
+    double now = ImGui::GetTime();
+    if (n < 0 || now - scanned > 2.0) n = fs_mods_list(mods, 64), scanned = now;
+    opt_begin("##mods", ImGui::GetFontSize() / 34);
+    opt_section("Mods");
+    char want[2048] = "";  // (the mods that would be used, as fs_mods_used lists them)
+    if (!n) {
+        opt_disable_next();
+        opt_action("No mods yet", "", "Put each mod in its own folder in the mods folder, with a romfs folder inside.");
+    }
+    for (int i = 0; i < n; i++) {
+        const FsMod &m = mods[i];
+        bool named_off = m.name[0] == '_', on = m.romfs && !named_off && !settings_mod_off(m.name);
+        char d[600];
+        if (!m.romfs) {
+            snprintf(d, sizeof d, "%s", L("There's no romfs folder in this mod's folder, so it can't be used."));
+            opt_disable_next();
+        } else if (named_off) {
+            snprintf(d, sizeof d, "%s", L("Off because its folder name starts with _."));
+            opt_disable_next();
+        } else {
+            snprintf(d, sizeof d, L("%d files. Replaces or adds game files while it's on."), m.files);
+        }
+        opt_shown_next();  // (the folder's own name)
+        if (opt_toggle(m.name, &on, true, d)) settings_mod_set(m.name, on), settings_save();
+        if (on) {
+            size_t u = strlen(want);
+            snprintf(want + u, sizeof want - u, "%s%s", u ? "|" : "", m.name);
+        }
+    }
+    if (in_game && strcmp(want, fs_mods_used())) {
+        opt_button_next();
+        if (opt_action("Restart game to apply", "", "Mods change when the game starts. Progress since your last save is lost.")) {
+            LOG("[menu] mods changed: the game boots again\n");
+            settings_save();
+            rt_request_reboot(RT_REBOOT_GAME);
+            set_open(false);
+        }
+    }
+    opt_section("Folder");
+    opt_button_next();
+    if (opt_action("Open mods folder", "", "Shows the mods folder in the file browser.")) {
+        char dir[1200], url[1300];
+        snprintf(dir, sizeof dir, "%s/mods", rt_data_root());
+        SDL_CreateDirectory(dir);
+        snprintf(url, sizeof url, "file:///%s", dir);
+        for (char *p = url; *p; p++) if (*p == '\\') *p = '/';
+        SDL_OpenURL(url);
+    }
+    opt_end();
+}
+
 // Reset and Quit (the bar's entries): a question over the bar, as Reset to vanilla's (user 2026-11-03). Reset: the game
 // boots again (the intro movie). Quit: back to the start screen ("Return to Launcher") or out to the desktop. B / Esc
 // is Cancel, where the cursor starts.
@@ -1458,19 +1516,19 @@ extern "C" float menu_page_corner(int tab, float scale) {
 static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int only = -1000) {
     // (id: the page; -1 = Prelaunch)
     struct Tab { const char *name; int id; bool on; };
-    Tab tabs[12];
+    Tab tabs[14];
     int ntabs = 0;
     if (prelaunch) tabs[ntabs++] = {LN("System"), -1, true};
     static const char *names[] = {LN("Video"), LN("Audio"), LN("Save Editor"), LN("Randomizer"), LN("Warp"),
                                   LN("Cheats"), LN("Gameplay"), LN("Cosmetics"), PLAT_TOUCH ? LN("Controller") : LN("Controls"), LN("Quit"),
-                                  LN("Touch"), LN("General"), LN("Recording")};
+                                  LN("Touch"), LN("General"), LN("Recording"), LN("Mods")};
     // General, Controls, Video, Audio (ids stay: test hooks; General leads, after the start screen's System). Quit is
     // the in-game menu bar's own entry. LAS's Save Editor, Randomizer, Warp, Cheats, Gameplay and Cosmetics went with
-    // its features (their ids stay unused). Touch screens: Touch after General
+    // its features (their ids stay unused). Touch screens: Touch after General. Mods last
 #if PLAT_TOUCH
-    static const int order[] = {11, 10, 8, 0, 1, 12};
+    static const int order[] = {11, 10, 8, 0, 1, 12, 13};
 #else
-    static const int order[] = {11, 8, 0, 1, 12};
+    static const int order[] = {11, 8, 0, 1, 12, 13};
 #endif
     int keep_tab = g_tab;  // (one page alone: the Settings window's tab stays as it was)
     if (only != -1000) tabs[ntabs++] = {names[only], only, true}, g_tab = only;
@@ -1648,6 +1706,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 0: tab_display(); break;
         case 1: tab_audio(); break;
         case 12: tab_recording(); break;
+        case 13: tab_mods(in_game); break;
         case 11: general_draw(scale); break;
         case 8: controls_tab_draw(scale); break;
 #if PLAT_TOUCH
