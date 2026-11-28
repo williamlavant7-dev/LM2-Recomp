@@ -16,6 +16,7 @@ static uint64_t g_pc;      // a crash's host pc (0: a FATAL)
 int rt_romfs_files = -1;   // the game's own RomFS files (runtime/services/fs.c; -1: not read yet)
 uint64_t rt_romfs_bytes;   // their sizes summed (issue #391: one damaged file, every file there)
 int rt_romfs_missing;      // the game's files not found by name and size (#391: a renamed file keeps count and bytes)
+int rt_romfs_mods;         // RomFS mods laid over the game's files (runtime/services/fs.c mods_find): they change it
 enum { ROMFS_FILES = 362 };  // (DKCR HD RomFS: runtime/ui/launcher.mm counts the same)
 
 void rt_fatal_msg(const char *fmt, ...) {
@@ -95,6 +96,14 @@ void rt_crash_explain(char *out, size_t n, const char *log_path) {
         snprintf(head, sizeof head, "No font for the game's text");
         snprintf(what, sizeof what, "Import the Switch fonts in Settings (Game font), or reinstall LM2 Recomp - it "
                  "comes with a font of its own.");
+    } else if (rt_romfs_files >= ROMFS_FILES && rt_romfs_mods > 0 &&
+               (rt_romfs_missing > 0 ||
+                (game_romfs_bytes(game_version()) && rt_romfs_bytes != game_romfs_bytes(game_version())))) {
+        // (mods change the game's files on purpose: not damage, and the likelier cause)
+        snprintf(head, sizeof head, "A mod may have caused this");
+        snprintf(what, sizeof what, "%d mod%s in the mods folder change the game's files. Turn them off (put _ in front "
+                 "of a mod folder's name) and play again. If it still happens without mods, please report it as a GitHub "
+                 "issue and attach the log file below.", rt_romfs_mods, rt_romfs_mods == 1 ? "" : "s");
     } else if (rt_romfs_files >= ROMFS_FILES &&
                (rt_romfs_missing > 0 ||
                 (game_romfs_bytes(game_version()) && rt_romfs_bytes != game_romfs_bytes(game_version())))) {

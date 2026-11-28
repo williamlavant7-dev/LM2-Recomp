@@ -27,6 +27,7 @@ ldd build/win-play/lm2recomp.exe | awk '(/ucrt64/ || /clangarm64/) && !/vulkan-1
 cp docs/icon/icon_1024.png "$F/icon.png"
 cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf third_party/fonts/DejaVu/DejaVuSans.ttf \
    third_party/fonts/DejaVu/DejaVuSans-Bold.ttf "$F/"
+mkdir -p "$F/mods" && cp docs/release/HOW-TO-ADD-MODS.txt "$F/mods/HOW TO ADD MODS.txt"  # (RomFS mods: services/fs.c)
 
 # the game files: linked, not copied
 mkdir -p "$F/extracted"

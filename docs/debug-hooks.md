@@ -171,6 +171,7 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_HANG_FINDPTR` | hex value | In the `[hang]` dump: where an 8-byte word equal to it lies, within 16 MB of it (what points to an object, e.g. a semaphore's owner). |
 | `LARECOMP_HANG_MEM` | `addr,len;...` (hex) | In the `[hang]` dump: those ranges of guest memory. |
 | `LARECOMP_LOG_FILES` | 1 | Log each game file read. |
+| `LARECOMP_NO_MODS` | 1 | Leave out the RomFS mods in `mods/` (each `mods/<name>/romfs/` is laid over the game's files). |
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
 | `LARECOMP_LOG_LINK` | frames | Log Link's position every N frames. |
 | `LARECOMP_LOG_FLAGS` | 1 | Log event flag changes in the loaded save. |

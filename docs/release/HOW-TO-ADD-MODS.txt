@@ -1,0 +1,20 @@
+LM2 Recomp - mods
+=================
+
+Put each mod in its own folder here, with a "romfs" folder inside it:
+
+    mods\
+        My Mod\
+            romfs\
+                art\...        (the files the mod changes, in the same folders as the game's)
+
+A file in a mod's romfs folder is used instead of the game's file at the same place. New files are added. Your own
+game files are never changed.
+
+- Turn a mod off: put _ in front of its folder name (for example "_My Mod").
+- Two mods that change the same file: the one whose name comes later (A to Z) wins.
+- Close the game before adding or removing mods.
+
+Only RomFS mods (game data: models, textures, text, sounds) work. Mods that change the game's code (exefs) don't.
+
+If the game crashes with mods, turn them off and try again before reporting a problem.

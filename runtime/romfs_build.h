@@ -23,6 +23,10 @@ typedef struct {
 
 // Lays out the RomFS image of the folder `dir`. false = failed (why: a short message).
 bool romfs_layout(const char *dir, RomfsLayout *out, char *why, size_t why_size);
+// The same with mod folders laid over it, in order (a later one's file wins): same path = the mod's file, new paths
+// added. replaced / added (may be NULL): files replaced, files and folders added.
+bool romfs_layout_mods(const char *dir, const char *const *mods, int nmods, RomfsLayout *out, char *why, size_t why_size,
+                       int *replaced, int *added);
 void romfs_layout_free(RomfsLayout *l);
 
 // Bytes of file data under dir (the image is about this plus its tables).

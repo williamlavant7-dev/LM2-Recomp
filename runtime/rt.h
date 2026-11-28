@@ -164,6 +164,7 @@ void rt_crash_explain(char *out, size_t n, const char *log_path);
 extern int rt_romfs_files;
 extern uint64_t rt_romfs_bytes;  // (their sizes summed; game_romfs_bytes() is the right total)
 extern int rt_romfs_missing;     // the game's files not there by their own name and size (game_romfs_check_end)
+extern int rt_romfs_mods;        // RomFS mods in use (services/fs.c): the game's files are changed on purpose
 void crash_handler_install(void);  // per thread (alternate signal stack)
 
 // ---- kernel.c

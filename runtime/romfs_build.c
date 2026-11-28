@@ -181,7 +181,51 @@ uint64_t romfs_dir_bytes(const char *dir) {
     return n;
 }
 
+// A mod's folder laid over the game's (LayeredFS, as the Switch's emulators do it): a file at the same path replaces the
+// game's (its data comes from the mod's file), a new file or folder is added. Names match without case (Windows'
+// folders don't keep it; the game's own spelling stays). The mod tree's nodes that move into base leave NULLs behind.
+static void merge(Dir *base, Dir *mod, int *replaced, int *added) {
+    for (int i = 0; i < mod->nfiles; i++) {
+        File *m = mod->files[i];
+        File *b = NULL;
+        for (int k = 0; k < base->nfiles && !b; k++) if (!strcasecmp(base->files[k]->name, m->name)) b = base->files[k];
+        if (b) {
+            free(b->path);
+            b->path = m->path, b->size = m->size, m->path = NULL;
+            ++*replaced;
+        } else {
+            base->files = realloc(base->files, sizeof *base->files * (base->nfiles + 1));
+            base->files[base->nfiles++] = m, m->parent = base, mod->files[i] = NULL;
+            ++*added;
+        }
+    }
+    for (int i = 0; i < mod->ndirs; i++) {
+        Dir *m = mod->dirs[i], *b = NULL;
+        for (int k = 0; k < base->ndirs && !b; k++) if (!strcasecmp(base->dirs[k]->name, m->name)) b = base->dirs[k];
+        if (b) {
+            merge(b, m, replaced, added);
+        } else {
+            base->dirs = realloc(base->dirs, sizeof *base->dirs * (base->ndirs + 1));
+            base->dirs[base->ndirs++] = m, m->parent = base, mod->dirs[i] = NULL;
+            ++*added;
+        }
+    }
+    if (base->ndirs) qsort(base->dirs, base->ndirs, sizeof *base->dirs, by_name_dir);
+    if (base->nfiles) qsort(base->files, base->nfiles, sizeof *base->files, by_name_file);
+}
+static void free_merged(Dir *d) {  // (a mod tree after merge: what didn't move)
+    if (!d) return;
+    for (int i = 0; i < d->ndirs; i++) free_merged(d->dirs[i]);
+    for (int i = 0; i < d->nfiles; i++) if (d->files[i]) free(d->files[i]->name), free(d->files[i]->path), free(d->files[i]);
+    free(d->dirs), free(d->files), free(d->name), free(d->path), free(d);
+}
+
 bool romfs_layout(const char *dir, RomfsLayout *out, char *why, size_t why_size) {
+    return romfs_layout_mods(dir, NULL, 0, out, why, why_size, NULL, NULL);
+}
+
+bool romfs_layout_mods(const char *dir, const char *const *mods, int nmods, RomfsLayout *out, char *why, size_t why_size,
+                       int *replaced, int *added) {
     #define FAIL(...) do { if (why) snprintf(why, why_size, __VA_ARGS__); goto fail; } while (0)
     bool ok = false;
     uint8_t *dtab = NULL, *ftab = NULL;
@@ -190,6 +234,13 @@ bool romfs_layout(const char *dir, RomfsLayout *out, char *why, size_t why_size)
     memset(out, 0, sizeof *out);
     Dir *root = scan(dir, "", NULL, 0);
     if (!root) FAIL("can't read %s", dir);
+    int rep = 0, add = 0;
+    for (int i = 0; i < nmods; i++) {  // (in order: a later mod's file wins)
+        Dir *m = scan(mods[i], "", NULL, 0);
+        if (m) merge(root, m, &rep, &add), free_merged(m);
+    }
+    if (replaced) *replaced = rep;
+    if (added) *added = add;
     // table order: root, then each directory's subdirectories as flatten() lists them; files likewise
     if (l.nd == l.cd) l.dirs = realloc(l.dirs, sizeof *l.dirs * (l.cd = 64));
     l.dirs[l.nd++] = root;
