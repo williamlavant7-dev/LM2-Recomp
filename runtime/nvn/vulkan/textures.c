@@ -214,12 +214,15 @@ static bool tex_shadow(const NvnTexture *t) {
     return output_scale_is_shadow_map(t->target, t->samples, t->width, t->height, t->format, (t->flags & 8) != 0);
 }
 
+// Render targets are the compressible textures (flag 8), and the window's own textures (display, flag 1): LM2 HD's
+// have no other flag, and drawn at the Switch's size they took the HUD stretched to a wider window and a picture drawn
+// at a lower scale into their corner.
 static bool tex_scalable(const NvnTexture *t) {
     if (tex_shadow(t)) return true;  // (its scale can change in the menu: 1 at Default)
     static int off = -1;  // (per texture lookup: cached)
     if (off < 0) off = getenv("LARECOMP_NO_SCALE") != NULL;
     if (off) return false;
-    if (t->target != 1 || t->samples > 1 || !(t->flags & 8) || t->width < 32 || t->height < 16) return false;
+    if (t->target != 1 || t->samples > 1 || !(t->flags & (8 | 1)) || t->width < 32 || t->height < 16) return false;
     float a = (float)t->width / (float)t->height;
     return a > 1.74f && a < 1.81f;  // 16:9 (1920x1080 and its fractions, 704x396, 60x33...)
 }

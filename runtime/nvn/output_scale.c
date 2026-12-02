@@ -1168,6 +1168,7 @@ void output_scale_log(unsigned long long frame, double dw, double dh, const OutS
 #define GAME_W 1920.0
 #define GAME_H 1080.0
 #endif
+static volatile double g_shape;  // the last frame's shape (0: no frame yet)
 void output_scale(double dw, double dh, bool reshape_allowed, double now, double game_ms, double win_ms, OutScale *o) {
     double fit = fmin(dw / GAME_W, dh / GAME_H);
     static double forced = -1, wide_test = -1;
@@ -1223,4 +1224,14 @@ void output_scale(double dw, double dh, bool reshape_allowed, double now, double
         o->vw = GAME_W * wide_test * f2; o->vh = GAME_H * f2;
     }
     o->vx = (dw - o->vw) / 2; o->vy = (dh - o->vh) / 2;
+    g_shape = shape;
+}
+
+// The aspect a projection is built with (LM2 HD: tools/patches_lm2.py, the function all its 3D cameras go through):
+// 16:9 times the picture's shape, so a wider picture shows more to the sides instead of stretching. Other aspects are
+// cameras drawing into textures of their own shape, left alone.
+float rt_lm2_aspect(float aspect) {
+    double shape = g_shape;
+    if (shape <= 0 || fabsf(aspect - 16.0f / 9.0f) > 0.01f) return aspect;
+    return (float)(aspect * shape);
 }

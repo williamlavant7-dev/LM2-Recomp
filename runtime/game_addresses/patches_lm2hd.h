@@ -1,10 +1,10 @@
-// Luigi's Mansion 2 HD: no addresses yet. These are Link's Awakening's names (LAS features still compile
-// against them) with every value 0: LM2 HD has no code patches (tools/patches.py), so nothing hooks these sites.
+// Luigi's Mansion 2 HD. These are Link's Awakening's names (LAS features still compile against them), 0 where LM2 HD
+// has no such site. ASPECT_SITES_0: where its projections take their aspect (tools/patches_lm2.py).
 // Remove a name once the LAS feature that uses it is removed; add LM2 HD's own addresses as they are found.
 // An X-macro list (no include guard): included with GA_ADDR(name, value) defined (runtime/game_addresses.h).
 
 GA_ADDR(ASPECT_LITERAL,                   0x0)
-GA_ADDR(ASPECT_SITES_0,                   0x0)
+GA_ADDR(ASPECT_SITES_0,                   0x84409c)
 GA_ADDR(ASPECT_SITES_1,                   0x0)
 GA_ADDR(ASPECT_SITES_2,                   0x0)
 GA_ADDR(ASPECT_SITES_3,                   0x0)

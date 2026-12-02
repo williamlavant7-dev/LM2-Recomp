@@ -27,7 +27,7 @@ a = Analysis(
     datas=[(os.path.join(TOOLS, '..', 'runtime', 'game_addresses', 'versions.h'), 'runtime/game_addresses')]
           + [(p, 'runtime/game_addresses')  # (every game version's patch table, DKCR's too: gen.py picks one by build ID)
              for p in sorted(glob.glob(os.path.join(TOOLS, '..', 'runtime', 'game_addresses', 'patches_*.h')))],
-    hiddenimports=collect_submodules('unicorn') + ['patches'],  # (unicorn imports its arch modules by name at run time; gen.py imports patches once the version is known)
+    hiddenimports=collect_submodules('unicorn') + ['patches', 'patches_lm2'],  # (unicorn imports its arch modules by name at run time; gen.py imports patches / patches_lm2 once the version is known)
     excludes=['tkinter', 'pydoc', 'doctest', 'unittest', 'pdb', 'IPython', 'numpy', 'setuptools', '_distutils_hack',
               'pkg_resources', 'ssl', '_ssl', '_hashlib', '_multibytecodec', '_codecs_cn', '_codecs_hk',
               '_codecs_iso2022', '_codecs_jp', '_codecs_kr', '_codecs_tw', '_decimal'],

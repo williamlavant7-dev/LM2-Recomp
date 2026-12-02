@@ -720,9 +720,12 @@ def main():
         except game_addresses.UnknownGameVersion as e:
             sys.exit(f'{args.name}: {e}')
         lasgame = version not in ('dkcr', 'lm2hd')
-        if lasgame:  # (DKCR and LM2 HD have no code patches yet: tools/patches.py's sites are Link's Awakening's)
+        if lasgame:  # (DKCR has no code patches: tools/patches.py's sites are Link's Awakening's)
             import patches
             HOOKS, PATCHES = patches.HOOKS, patches.PATCHES
+        elif version == 'lm2hd':
+            import patches_lm2
+            HOOKS, PATCHES = patches_lm2.HOOKS, patches_lm2.PATCHES
         label, build_id = game_addresses.VERSIONS[version]
         print(f'{args.name}: game version {label} (build {build_id[:16]}), address table {version}', file=sys.stderr)
     starts = m.boundaries()
