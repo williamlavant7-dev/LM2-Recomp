@@ -171,7 +171,8 @@ static bool hold_30(bool on) {
 // interval - so nothing here did, and it ran at 400+ fps. A game that waits on the event itself is already a vsync on
 // by then: no wait.
 // The Frame rate setting: 30 is an interval of 2, 60 of 1 (on the 60 Hz vsync); faster ones (120 - 360) have no vsync
-// to count, so each frame waits for its own slot, 1 s / the rate after the last (frame_slot).
+// to count, so each frame waits for its own slot, 1 s / the rate after the last (frame_slot). Unlocked (0) waits for
+// nothing: as fast as the PC goes.
 extern volatile uint64_t g_vsync_count, g_vsync_ns;  // runtime/hle/vi.c
 extern int g_present_interval;                       // runtime/nvn/objects.c
 extern void vi_vsync_start(void);
@@ -194,8 +195,8 @@ static void hold_cadence(bool held) {
 #else
     int rate = g_settings.frame_rate;
 #endif
-    if (!held && rate > 60) {
-        frame_slot(rate);
+    if (!held && (rate > 60 || rate == 0)) {
+        if (rate) frame_slot(rate);
         v_exit = __atomic_load_n(&g_vsync_count, __ATOMIC_ACQUIRE);
         return;
     }

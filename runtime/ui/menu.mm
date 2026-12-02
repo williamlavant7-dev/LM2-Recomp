@@ -680,11 +680,11 @@ static void tab_display(void) {
     }
     {   // the frame rate, under Fullscreen (pace.c hold_cadence; the game moves by the time that passed, objects.c
         // nvnWindowSetPresentInterval): 30 and 60 on the 60 Hz vsync, more by a timer of its own
-        static const char *rates[] = {LN("30"), LN("60"), LN("120"), LN("144"), LN("240"), LN("360")};
-        static const int rate[] = {30, 60, 120, 144, 240, 360};
+        static const char *rates[] = {LN("30"), LN("60"), LN("120"), LN("144"), LN("240"), LN("360"), LN("Unlocked")};
+        static const int rate[] = {30, 60, 120, 144, 240, 360, 0};
         int fi = 1;
-        for (int i = 0; i < 6; i++) if (rate[i] == g_settings.frame_rate) fi = i;
-        if (opt_choice("Frame rate", &fi, rates, 6, 1,
+        for (int i = 0; i < 7; i++) if (rate[i] == g_settings.frame_rate) fi = i;
+        if (opt_choice("Frame rate", &fi, rates, 7, 1,
                        "Frames per second. Your screen shows at most its refresh rate (a 60 Hz screen shows 60)."))
             g_settings.frame_rate = rate[fi];
     }

@@ -44,7 +44,7 @@ typedef struct {
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
     int ao_quality;      // AO_*: the resolution of the game's ambient occlusion
     int shadow_quality;  // SHADOW_*: the resolution of the game's shadow map
-    int frame_rate;      // frames a second: 30, 60, 120, 144, 240 or 360 (pace.c hold_cadence)
+    int frame_rate;      // frames a second: 30, 60, 120, 144, 240 or 360; 0 unlocked, no cap (pace.c hold_cadence)
     int dyn_min;         // Dynamic resolution's lowest render height in lines: 360, 540 or 720
     float volume;        // master volume, 1 = 100%
     int audio_out;       // AUDIO_OUT_*: speaker layout of the game's sound (runtime/services/audio.c)
