@@ -165,6 +165,51 @@ static void application_functions(Service *s, IpcReq *req, IpcResp *resp) {
     }
 }
 
+// ------------------------------------------------------------------ library applets (system pop-ups)
+// There are no library applets here: one the game starts completes at once, as if its user closed it at once - the
+// error applet's OK, with no output. ILibraryAppletCreator was a logging stub: CreateLibraryApplet came back with no
+// object, and nn::err::ShowError (ScareScraper's Local play: local wireless is off, services/ldn.c) waited on the
+// applet's state event for good - the game froze. (The keyboard's applet is answered before it starts: hle/swkbd.c)
+typedef struct { KEvent *state; uint32_t state_r, id; bool started; } AmApplet;
+
+static void applet_accessor(Service *s, IpcReq *req, IpcResp *resp) {
+    static int nlog;  // (each request, the first 64: which the game waits on)
+    if (nlog++ < 64) LOG("[am] %s cmd %u\n", s->name, req->cmd);
+    AmApplet *a = s->state;
+    switch (req->cmd) {
+    case 0: resp->copy_handles[resp->ncopy++] = a->state_r; break;  // GetAppletStateChangedEvent
+    case 1: OUT(uint8_t, 0) = a->started; resp_size(resp, 1); break;   // IsCompleted
+    case 10:  // Start: done already
+        a->started = true;
+        LOG("[am] library applet %#x started: no such applet here, it finishes at once\n", a->id);
+        pthread_mutex_lock(&g_klock);
+        kernel_signal((KObject *)a->state);
+        pthread_mutex_unlock(&g_klock);
+        break;
+    case 30: break;  // GetResult: success
+    case 100: case 102: case 103: break;  // PushInData / PushExtraStorage / PushInteractiveInData
+    case 101: case 104: resp->result = AM_NO_DATA; break;  // PopOutData / PopInteractiveOutData: none
+    case 105: case 106: resp->copy_handles[resp->ncopy++] = new_event(); break;  // the pop events: never
+    default: UNHANDLED("ILibraryAppletAccessor");
+    }
+}
+
+static void applet_creator(Service *s, IpcReq *req, IpcResp *resp) {
+    (void)s;
+    switch (req->cmd) {
+    case 0: {  // CreateLibraryApplet(applet id, mode)
+        AmApplet *a = calloc(1, sizeof *a);
+        uint32_t w;
+        a->id = IN(uint32_t, 0);
+        a->state = kernel_create_event_pair(&w, &a->state_r);
+        ipc_return_object(resp, service_new("ILibraryAppletAccessor", applet_accessor, a));
+        break;
+    }
+    case 10: ipc_return_object(resp, new_am_storage(NULL, (uint64_t)IN(int64_t, 0))); break;  // CreateStorage
+    default: UNHANDLED("ILibraryAppletCreator");
+    }
+}
+
 static void application_proxy(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
     static const struct { int cmd; const char *name; ServiceHandler h; } subs[] = {
@@ -174,7 +219,7 @@ static void application_proxy(Service *s, IpcReq *req, IpcResp *resp) {
         {3, "IAudioController", generic_ok},
         {4, "IDisplayController", generic_ok},
         {10, "IProcessWindingController", generic_ok},
-        {11, "ILibraryAppletCreator", generic_ok},
+        {11, "ILibraryAppletCreator", applet_creator},
         {20, "IApplicationFunctions", application_functions},
         {1000, "IDebugFunctions", generic_ok},
     };

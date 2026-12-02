@@ -144,9 +144,21 @@ const char *loader_symbol_at(uint64_t addr, uint64_t *offset) {
     return best;
 }
 
+// Guest functions a host one stands in for although their module defines them: the module reaches them through its
+// own PLT (its import slot gets the host function's address). DispatchFiberContext switches stacks, which recompiled
+// code can't (runtime/hle/fiber.c).
+static const char *const g_host_wins[] = {
+    "_ZN2nn2os6detail20DispatchFiberContextEPPNS1_22FiberContextForHorizonES4_",
+};
+
 static uint64_t resolve(Module *m, uint32_t symidx) {
     SYMT *s = sym(m, symidx);
     const char *name = symname(m, s);
+    for (size_t i = 0; i < sizeof g_host_wins / sizeof *g_host_wins; i++)
+        if (!strcmp(name, g_host_wins[i])) {
+            HostFn fn = hle_lookup_impl(name);
+            if (fn) return hle_register(name, fn);
+        }
     if (s->shndx) return m->base + s->value;
     HostFn impl = hle_lookup_impl(name);
     if (impl) return hle_register(name, impl);  // host implementation wins over the guest SDK's
