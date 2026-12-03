@@ -27,6 +27,7 @@ typedef SOCKET sock_t;
 #undef GPTR
 #else
 #include <arpa/inet.h>
+#include <netdb.h>  // (getaddrinfo: joining by address)
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=LAS Recomp
-Comment=The Legend of Zelda: Link's Awakening, recompiled (bring your own game files)
+Name=LM2 Recomp
+Comment=Luigi's Mansion 2 HD, recompiled (bring your own game files)
 Exec=lm2recomp
 Icon=lm2recomp
 Categories=Game;
