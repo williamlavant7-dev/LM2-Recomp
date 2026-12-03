@@ -1,0 +1,107 @@
+# LM2 Recomp's macOS and Linux builds on GitHub's runners: the macOS app and disk image (make dmg, Apple Silicon) and
+# the Linux x86-64 AppImage (make appimage). Neither holds game code or game files: the start screen builds the game
+# code from the player's own files. The files are kept as the run's artifacts; nothing is published. Windows is built
+# on the maintainer's PC (make dist).
+# Runs on pushes to main and by hand (Actions > Builds > Run workflow).
+name: Builds
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:  # (a newer push replaces a run still going)
+  group: builds-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: brew install ninja  # (cmake is on the runner; the rest comes from make deps)
+      # make deps skips each part whose output exists; src/ (sources, build trees) isn't needed for that
+      # (restore / save as two steps: saved as soon as it's built, even when a later step fails)
+      - name: Deps cache
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/deps
+            !build/deps/src
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/build_deps_macos.sh') }}
+      - name: Deps (SDL3, LGPL FFmpeg, Python)
+        run: make deps
+      - uses: actions/cache/save@v4
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/deps
+            !build/deps/src
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Game code generator helper
+        run: make gen-helper
+      - name: Compiler for the player's machine
+        run: tools/fetch_zig.sh
+      - name: App and disk image
+        run: make -j"$(sysctl -n hw.ncpu)" dmg
+      # bundle_macos.sh checked the executable; here everything inside the app: no game code in any Mach-O, no game
+      # files, no generated C (gamelib-src/: the headers and the entry stub it's compiled with; zig/lib: zig's own
+      # runtime sources)
+      - name: No game code
+        run: |
+          A="build/LM2 Recomp.app"
+          bad=$(find "$A" -type d \( -name extracted -o -name 'generated*' -o -name exefs -o -name romfs \);
+                find "$A" -name '*.c' ! -path '*/zig/lib/*' ! -path '*/gamelib-src/gamelib_entry.c'; find "$A" -name 'lm2game*')
+          [ -z "$bad" ] || { echo "::error::must not ship: $bad"; exit 1; }
+          find "$A" -type f \( -perm +111 -o -name '*.dylib' -o -name '*.so' \) | while read -r f; do
+            if nm "$f" 2>/dev/null | grep -E ' _?f_[0-9a-f]{6,}$' >/dev/null; then echo "::error::game code in $f"; exit 1; fi
+          done
+          ls -la build/dist
+      # the app starts and every library it needs loads (no game files, no window: tools/smoke_macos_app.py)
+      - name: App starts
+        run: python3 tools/smoke_macos_app.py "build/LM2 Recomp.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: build/dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0  # (already compressed)
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # build_deps.sh skips each part whose output exists (deps-build/: the build trees, not needed for that)
+      - name: Deps cache
+        id: deps
+        uses: actions/cache/restore@v4
+        with:
+          path: build/linux/x86_64/deps
+          key: deps-linux-x86_64-${{ hashFiles('tools/linux/build_deps.sh', 'tools/linux/Containerfile') }}
+      - name: AppImage
+        run: make appimage ARCH=x86_64
+      # saved once complete (shaderc: build_deps.sh's last part), even when a later part of the build fails
+      - uses: actions/cache/save@v4
+        if: always() && steps.deps.outputs.cache-hit != 'true' && hashFiles('build/linux/x86_64/deps/lib/libshaderc_shared.so*') != ''
+        with:
+          path: build/linux/x86_64/deps
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      # package.sh checked the executable; here the whole AppDir that was packed
+      - name: No game code
+        run: |
+          A=build/linux/x86_64/AppDir
+          bad=$(find "$A" -type d \( -name extracted -o -name 'generated*' -o -name exefs -o -name romfs \);
+                find "$A" -name '*.c' ! -path '*/zig/lib/*' ! -path '*/gamelib-src/gamelib_entry.c'; find "$A" -name 'lm2game*')
+          [ -z "$bad" ] || { echo "::error::must not ship: $bad"; exit 1; }
+          find "$A" -type f \( -perm /111 -o -name '*.so*' \) | while read -r f; do
+            if readelf -Ws --wide "$f" 2>/dev/null | grep -E ' f_[0-9a-f]{6,}$' >/dev/null; then echo "::error::game code in $f"; exit 1; fi
+          done
+          ls -la build/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: build/dist/*.AppImage
+          if-no-files-found: error
+          compression-level: 0
