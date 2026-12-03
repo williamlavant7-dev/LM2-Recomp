@@ -266,7 +266,10 @@ void settings_load(void) {
             g_settings.rec_speed = 1;
             for (int i = 0; i < 4; i++) if (!strcmp(val, sp[i])) g_settings.rec_speed = i;
         }
-        else if (!strcmp(key, "record_name")) snprintf(g_settings.rec_prefix, sizeof g_settings.rec_prefix, "%s", val);
+        else if (!strcmp(key, "record_name")) {
+            // (early builds' default, from the DKCR runtime, was saved into every ini: it means the default)
+            if (strcmp(val, "DKCR Recording")) snprintf(g_settings.rec_prefix, sizeof g_settings.rec_prefix, "%s", val);
+        }
         else if (!strcmp(key, "record_format")) g_settings.rec_container = !strcmp(val, "mkv");
         else if (!strcmp(key, "record_audio_bitrate")) {
             static const int k[] = {128, 192, 256, 320};
