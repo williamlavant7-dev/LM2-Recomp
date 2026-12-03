@@ -94,6 +94,18 @@ static struct {
     int started;
 } g = {.mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER, .sock = BAD_SOCK};
 
+// A NetworkInfo from another copy, before the game reads it: on a Switch only the system writes one, so the game trusts
+// its counts and sizes. With Play online it can come from anyone.
+static int net_info_ok(const uint8_t *ni) {
+    const uint8_t *ldn = ni + 0x50;
+    uint16_t adv;
+    memcpy(&adv, ldn + 0x21A, 2);
+    if (ni[0x26] > 0x20 || ldn[0x16] == 0 || ldn[0x16] > NODES || ldn[0x17] > ldn[0x16] || adv > 0x180) return 0;
+    for (int i = 0; i < NODES; i++)
+        if (!memchr(NODE(ni, i) + 0x0C, 0, 0x21)) return 0;  // (a name without its end)
+    return 1;
+}
+
 static void signal_event(void) {
     if (!g.ev) return;
     pthread_mutex_lock(&g_klock);
@@ -120,10 +132,17 @@ uint32_t ldn_my_ip(void) {
 //   - Relay server (tools/lm2relay.py, on any PC every player can reach) and a room name: every message goes to the
 //     relay, which hands it to the room's other players. No router needs setting up. The local network isn't used
 //     then. A member behind the relay is known by a made-up address, 240.0.0.<its id at the relay>.
-// LARECOMP_LDN_JOIN / LARECOMP_LDN_RELAY / LARECOMP_LDN_ROOM: the same for test runs.
+//   - Play online: the same through the public lobby server (LM2_PUBLIC_SERVER, or the public_server setting), in one
+//     room for everyone, so Find Players and the game's list show every game hosted there. A host sends its game's
+//     info to the server every second, which answers searches from those (in a room of thousands a search isn't
+//     passed on to everyone). The players are strangers: what comes from the network is checked (net_info_ok).
+// LARECOMP_LDN_JOIN / LARECOMP_LDN_RELAY / LARECOMP_LDN_ROOM / LARECOMP_LDN_PUBLIC: the same for test runs.
 #define RELAY_PORT 41940
 #define RELAY_ALL 0             // (to the relay: every other player in the room)
 #define RELAY_ALIVE 0xFFFFFFFFu  // (to the relay: only a sign of life)
+#define RELAY_LOBBY 0x0FFFFFFEu  // (to the relay: this host's game info, for its answers to searches)
+#define LM2_PUBLIC_SERVER ""    // the public lobby server's address (tools/lm2relay.py): none yet
+#define PUBLIC_ROOM "public1"   // (its room: the message version, so another one never meets this one)
 static struct {
     int relay_on, join_on;
     struct sockaddr_in relay, join;
@@ -282,11 +301,18 @@ static void send_scan(void) {
     }
 }
 
+// The public lobby server's address ("": none)
+const char *ldn_public_server(void) {
+    if (getenv("LARECOMP_LDN_PUBLIC")) return getenv("LARECOMP_LDN_PUBLIC");
+    return g_settings.public_server[0] ? g_settings.public_server : LM2_PUBLIC_SERVER;
+}
+
 // The online settings as they are when the game opens Local Play (they can change in the menu between games).
 static void online_config(void) {
     const char *join = getenv("LARECOMP_LDN_JOIN") ? getenv("LARECOMP_LDN_JOIN") : g_settings.online_join;
     const char *relay = getenv("LARECOMP_LDN_RELAY") ? getenv("LARECOMP_LDN_RELAY") : g_settings.online_relay;
     const char *room = getenv("LARECOMP_LDN_ROOM") ? getenv("LARECOMP_LDN_ROOM") : g_settings.online_room;
+    if (g_settings.online_play && ldn_public_server()[0]) relay = ldn_public_server(), room = PUBLIC_ROOM, join = "";
     net.relay_on = relay[0] && resolve(relay, RELAY_PORT, &net.relay);
     net.join_on = !net.relay_on && join[0] && resolve(join, LDN_PORT_BASE, &net.join);
     snprintf(net.room, sizeof net.room, "%s", room[0] ? room : "LM2");
@@ -338,7 +364,7 @@ static void finder_note(const struct sockaddr_in *from, const uint8_t *ni) {  //
 
 typedef struct {
     char host[0x21];   // the host's player name
-    char addr[32];     // where it answered from (ip:port; "relay" through a relay server)
+    char addr[32];     // where it answered from (ip:port; "online" through a relay or the lobby server)
     int players, max;
 } LdnGame;
 
@@ -353,11 +379,12 @@ static void copy_name(char *out, const uint8_t *ni, int node) {
 // being typed), and scans every 2 s.
 int ldn_finder_games(LdnGame *out, int max, int take_settings) {
     static uint64_t next_scan;
-    static char applied[300];
+    static char applied[460];
     if (!lan_start()) return -1;
     pthread_mutex_lock(&g.mu);
-    char want[300];
-    snprintf(want, sizeof want, "%s|%s|%s", g_settings.online_join, g_settings.online_relay, g_settings.online_room);
+    char want[460];
+    snprintf(want, sizeof want, "%s|%s|%s|%d|%s", g_settings.online_join, g_settings.online_relay, g_settings.online_room,
+             g_settings.online_play, ldn_public_server());
     if (take_settings && strcmp(want, applied) && g.state != ST_ACCESS_POINT_CREATED && g.state != ST_STATION_CONNECTED) {
         snprintf(applied, sizeof applied, "%s", want);
         online_config();
@@ -373,7 +400,7 @@ int ldn_finder_games(LdnGame *out, int max, int take_settings) {
         if (!s->seen || now - s->seen > SEEN_FOR_NS) continue;
         LdnGame *o = &out[n++];
         copy_name(o->host, s->info, 0);
-        if (is_relay_member(&s->addr)) snprintf(o->addr, sizeof o->addr, "relay");
+        if (is_relay_member(&s->addr)) snprintf(o->addr, sizeof o->addr, "online");
         else {
             char a[24];
             inet_ntop(AF_INET, &s->addr.sin_addr, a, sizeof a);
@@ -520,7 +547,8 @@ static void host_connect(const struct sockaddr_in *from, uint32_t inst, const ui
         memcpy(node + 0x00, &ip, 4);
         memcpy(node + 0x04, mac, 6);
         node[0x0A] = (uint8_t)slot, node[0x0B] = 1;
-        memcpy(node + 0x0C, b + 0x10, 0x21);                 // UserName
+        memcpy(node + 0x0C, b + 0x10, 0x20);                 // UserName
+        node[0x0C + 0x20] = 0;
         memcpy(node + 0x2E, b + 0x40, 2);                    // LocalCommunicationVersion
         g.peers[slot] = (Peer){1, *from, inst, plat_now_ns()};
         count_nodes();
@@ -607,8 +635,9 @@ static void on_msg(const struct sockaddr_in *from, const uint8_t *m, size_t len)
         if (g.state == ST_ACCESS_POINT_CREATED) send_msg(from, M_ADVERTISE, g.info, NI_SIZE);
         break;
     case M_ADVERTISE:
-        if (n >= NI_SIZE) finder_note(from, b);
-        if (n < NI_SIZE || g.state != ST_STATION) break;
+        if (n < NI_SIZE || !net_info_ok(b)) break;
+        finder_note(from, b);
+        if (g.state != ST_STATION) break;
         for (int i = 0; i < g.nfound; i++)
             if (!memcmp(g.found[i].info + 0x10, b + 0x10, 0x10)) { memcpy(g.found[i].info, b, NI_SIZE); return; }
         if (g.nfound < 16) {
@@ -619,6 +648,7 @@ static void on_msg(const struct sockaddr_in *from, const uint8_t *m, size_t len)
     case M_CONNECT: host_connect(from, inst, b, n); break;
     case M_ACCEPT:
         if (n < 1 + NI_SIZE || g.state != ST_STATION || g.join_answer || !same_addr(&g.peers[0].addr, from)) break;
+        if (b[0] == 0 || b[0] >= NODES || !net_info_ok(b + 1)) break;
         g.node = b[0];
         memcpy(g.info, b + 1, NI_SIZE);
         g.peers[0].used = 1, g.peers[0].inst = inst, g.peers[0].seen = now;
@@ -629,7 +659,7 @@ static void on_msg(const struct sockaddr_in *from, const uint8_t *m, size_t len)
         if (g.state == ST_STATION && !g.join_answer) g.join_answer = -1, pthread_cond_broadcast(&g.cv);
         break;
     case M_UPDATE:
-        if (node == 0 && n >= NI_SIZE) station_update(b);
+        if (node == 0 && n >= NI_SIZE && net_info_ok(b)) station_update(b);
         break;
     case M_LEAVE:
         if (node > 0) host_drop(node, "left the network");
@@ -667,6 +697,10 @@ static void *rx_thread(void *arg) {
             next_beat = now + 1000000000ull;
             if (net.relay_on) relay_send(RELAY_ALIVE, NULL, 0);
             if (g.state == ST_ACCESS_POINT_CREATED) {
+                if (net.relay_on) {  // (the relay's list of games: it answers searches with it)
+                    struct sockaddr_in lobby = relay_member(RELAY_LOBBY);
+                    send_msg(&lobby, M_ADVERTISE, g.info, NI_SIZE);
+                }
                 host_send_update(-1);
                 for (int i = 1; i < NODES; i++)
                     if (g.peers[i].used && now - g.peers[i].seen > TIMEOUT_NS) host_drop(i, "no answer");

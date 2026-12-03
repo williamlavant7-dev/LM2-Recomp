@@ -1009,6 +1009,7 @@ typedef struct {
 extern "C" int ldn_finder_games(LdnGame *out, int max, int take_settings);
 extern "C" int ldn_finder_status(char *host, int *players, int *max);
 extern "C" int ldn_finder_my_address(char *out, size_t cap);
+extern "C" const char *ldn_public_server(void);
 static void tab_online(void) {
     opt_begin("##online", ImGui::GetFontSize() / 34);
     opt_section("Player");
@@ -1018,17 +1019,26 @@ static void tab_online(void) {
         settings_save();
 
     bool typing = opt_text_editing("Join address") || opt_text_editing("Relay server") || opt_text_editing("Room name");
+    opt_section("Find Players");
+    bool has_server = ldn_public_server()[0] != 0;
+    bool online = g_settings.online_play && has_server;
+    if (!has_server) opt_disable_next();
+    if (opt_toggle("Play online", &g_settings.online_play, false,
+                   has_server ? "On: find and join games with anyone on the internet, through the LM2 Recomp server. "
+                                "No router setup. Off: your own network only."
+                              : "Not available yet: there is no LM2 Recomp server."))
+        settings_save();
     LdnGame games[16];
     int ngames = ldn_finder_games(games, 16, !typing);
-    opt_section("Find Players");
     if (ngames < 0) {
         opt_shown_next();
         opt_action("No network", "", "Local Play couldn't open a UDP port from 41950 to 41957 on this PC.", true, false);
     } else if (!ngames) {
         opt_disable_next();
         opt_action("Looking for games...", "",
-                   "Games hosted on your network show up here. None? The host must be in its lobby, on the same "
-                   "network (not guest Wi-Fi), with LM2 Recomp allowed in the Windows firewall.",
+                   online ? "Games hosted online show up here. None yet? Host one: others will find it."
+                          : "Games hosted on your network show up here. None? The host must be in its lobby, on the "
+                            "same network (not guest Wi-Fi), with LM2 Recomp allowed in the Windows firewall.",
                    true, false);
     }
     for (int i = 0; i < ngames; i++) {
@@ -1071,16 +1081,19 @@ static void tab_online(void) {
     }
 
     opt_section("Direct Join");
+    if (online) opt_needs_next("Play online", "Off");
     if (opt_text("Join address", g_settings.online_join, sizeof g_settings.online_join, "Off",
                  "To join a friend on another network: their address and port, e.g. 203.0.113.5:41950. Their game then "
                  "shows up in Find Players and in the game's Local Play list. Leave it empty to play on your own "
                  "network."))
         settings_save();
     opt_section("Relay server");
+    if (online) opt_needs_next("Play online", "Off");
     if (opt_text("Relay server", g_settings.online_relay, sizeof g_settings.online_relay, "Off",
                  "For when hosting doesn't work (no port forward): a relay server's address, the same for every player. "
                  "The relay is tools/lm2relay.py, run on a computer everyone can reach."))
         settings_save();
+    if (online) opt_needs_next("Play online", "Off");
     if (opt_text("Room name", g_settings.online_room, sizeof g_settings.online_room, "LM2",
                  "Players on the same relay with the same room name see each other's games."))
         settings_save();

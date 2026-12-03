@@ -239,6 +239,8 @@ void settings_load(void) {
         else if (!strcmp(key, "online_relay")) snprintf(g_settings.online_relay, sizeof g_settings.online_relay, "%s", val);
         else if (!strcmp(key, "online_room")) snprintf(g_settings.online_room, sizeof g_settings.online_room, "%s", val);
         else if (!strcmp(key, "player_name")) snprintf(g_settings.player_name, sizeof g_settings.player_name, "%s", val);
+        else if (!strcmp(key, "online_play")) g_settings.online_play = atoi(val) != 0;
+        else if (!strcmp(key, "public_server")) snprintf(g_settings.public_server, sizeof g_settings.public_server, "%s", val);
         else if (!strcmp(key, "record_codec")) g_settings.rec_codec = !strcmp(val, "hevc");
         else if (!strcmp(key, "record_encoder")) {
             static const char *const e[] = {"auto", "nvenc", "amf", "qsv", "mediafoundation", "software", "mpeg4"};
@@ -440,6 +442,8 @@ void settings_save(void) {
         fprintf(f, "online_relay = %s\n", g_settings.online_relay);
         fprintf(f, "online_room = %s\n", g_settings.online_room);
         fprintf(f, "player_name = %s\n", g_settings.player_name);
+        fprintf(f, "online_play = %d\n", g_settings.online_play);
+        fprintf(f, "public_server = %s\n", g_settings.public_server);
         fprintf(f, "record_codec = %s\n", g_settings.rec_codec == 1 ? "hevc" : "h264");
         fprintf(f, "record_encoder = %s\n", e[ei]);
         if (bi) fprintf(f, "record_bitrate = %d\n", m[bi]); else fprintf(f, "record_bitrate = auto\n");

@@ -61,7 +61,14 @@ a friend on another network types into **Direct Join** > Join address (A or a cl
 
 It uses UDP ports 41950 to 41957. Playing alone is Local Play with nobody joining, as before.
 
-### Over the internet
+### Play online with anyone
+
+Turn on Settings (F1) > Online > **Play online**. Find Players and the game's Local Play list then show the games
+everyone hosts online, through the LM2 Recomp server: host one (Create ScareScraper) or pick one to join, as above. No
+router setup, and other players never see your address. Turn it off to play on your own network again. (The server
+is `relay\lm2relay.py`; anyone can run their own, see [docs/lobby-server.md](docs/lobby-server.md).)
+
+### Over the internet with friends
 
 Friends in different homes can play too. One of you hosts:
 

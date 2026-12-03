@@ -109,6 +109,10 @@ typedef struct {
     char online_room[32];
     // The player's name (services/acc.c: the profile's nickname, which ScareScraper's lobbies show; "": Luigi)
     char player_name[44];
+    // Play online: Local Play through the public lobby server, with anyone (services/ldn.c LM2_PUBLIC_SERVER, or
+    // public_server: another one, e.g. the player's own)
+    bool online_play;
+    char public_server[128];
 } Settings;
 
 
