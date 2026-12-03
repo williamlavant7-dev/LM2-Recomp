@@ -997,6 +997,32 @@ static void tab_recording(void) {
     opt_end();
 }
 
+// ScareScraper online (services/ldn.c): the settings apply the next time the game opens Local Play
+extern "C" int ldn_lan_port(void);
+static void tab_online(void) {
+    opt_begin("##online", ImGui::GetFontSize() / 34);
+    opt_section("ScareScraper online");
+    if (opt_text("Join address", g_settings.online_join, sizeof g_settings.online_join, "Off",
+                 "To join a friend over the internet: their address and port, e.g. 203.0.113.5:41950. Then open Local "
+                 "Play and press Refresh. Leave it empty to play on your own network."))
+        settings_save();
+    char port[16];
+    snprintf(port, sizeof port, "%d", ldn_lan_port());
+    opt_shown_next();
+    opt_action("Your port", port,
+               "To host for friends over the internet: forward this UDP port on your router to this PC, and give them "
+               "your public IP address and this port.", true, false);
+    opt_section("Relay server");
+    if (opt_text("Relay server", g_settings.online_relay, sizeof g_settings.online_relay, "Off",
+                 "For when hosting doesn't work (no port forward): a relay server's address, the same for every player. "
+                 "The relay is tools/lm2relay.py, run on a computer everyone can reach."))
+        settings_save();
+    if (opt_text("Room name", g_settings.online_room, sizeof g_settings.online_room, "LM2",
+                 "Players on the same relay with the same room name see each other's games."))
+        settings_save();
+    opt_end();
+}
+
 extern "C" void rt_request_reboot(int kind);  // runtime/main.c (rt.h's RT_REBOOT_GAME / RT_REBOOT_TITLE)
 
 // Mods (services/fs.c mods_find): each folder in mods/ with its on / off (settings_mod_off). The game lays mods over its
@@ -1516,19 +1542,19 @@ extern "C" float menu_page_corner(int tab, float scale) {
 static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int only = -1000) {
     // (id: the page; -1 = Prelaunch)
     struct Tab { const char *name; int id; bool on; };
-    Tab tabs[14];
+    Tab tabs[15];
     int ntabs = 0;
     if (prelaunch) tabs[ntabs++] = {LN("System"), -1, true};
     static const char *names[] = {LN("Video"), LN("Audio"), LN("Save Editor"), LN("Randomizer"), LN("Warp"),
                                   LN("Cheats"), LN("Gameplay"), LN("Cosmetics"), PLAT_TOUCH ? LN("Controller") : LN("Controls"), LN("Quit"),
-                                  LN("Touch"), LN("General"), LN("Recording"), LN("Mods")};
+                                  LN("Touch"), LN("General"), LN("Recording"), LN("Mods"), LN("Online")};
     // General, Controls, Video, Audio (ids stay: test hooks; General leads, after the start screen's System). Quit is
     // the in-game menu bar's own entry. LAS's Save Editor, Randomizer, Warp, Cheats, Gameplay and Cosmetics went with
-    // its features (their ids stay unused). Touch screens: Touch after General. Mods last
+    // its features (their ids stay unused). Touch screens: Touch after General. Mods, then Online last
 #if PLAT_TOUCH
-    static const int order[] = {11, 10, 8, 0, 1, 12, 13};
+    static const int order[] = {11, 10, 8, 0, 1, 12, 13, 14};
 #else
-    static const int order[] = {11, 8, 0, 1, 12, 13};
+    static const int order[] = {11, 8, 0, 1, 12, 13, 14};
 #endif
     int keep_tab = g_tab;  // (one page alone: the Settings window's tab stays as it was)
     if (only != -1000) tabs[ntabs++] = {names[only], only, true}, g_tab = only;
@@ -1707,6 +1733,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float), int o
         case 1: tab_audio(); break;
         case 12: tab_recording(); break;
         case 13: tab_mods(in_game); break;
+        case 14: tab_online(); break;
         case 11: general_draw(scale); break;
         case 8: controls_tab_draw(scale); break;
 #if PLAT_TOUCH

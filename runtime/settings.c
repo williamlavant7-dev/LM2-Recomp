@@ -235,6 +235,9 @@ void settings_load(void) {
         else if (!strcmp(key, "record_dot")) g_settings.rec_dot = atoi(val) != 0;
         else if (!strcmp(key, "record_folder")) snprintf(g_settings.rec_dir, sizeof g_settings.rec_dir, "%s", val);
         else if (!strcmp(key, "mods_off")) snprintf(g_settings.mods_off, sizeof g_settings.mods_off, "%s", val);
+        else if (!strcmp(key, "online_join")) snprintf(g_settings.online_join, sizeof g_settings.online_join, "%s", val);
+        else if (!strcmp(key, "online_relay")) snprintf(g_settings.online_relay, sizeof g_settings.online_relay, "%s", val);
+        else if (!strcmp(key, "online_room")) snprintf(g_settings.online_room, sizeof g_settings.online_room, "%s", val);
         else if (!strcmp(key, "record_codec")) g_settings.rec_codec = !strcmp(val, "hevc");
         else if (!strcmp(key, "record_encoder")) {
             static const char *const e[] = {"auto", "nvenc", "amf", "qsv", "mediafoundation", "software", "mpeg4"};
@@ -432,6 +435,9 @@ void settings_save(void) {
         int ki = g_settings.rec_audio_kbps >= 0 && g_settings.rec_audio_kbps < 4 ? g_settings.rec_audio_kbps : 1;
         fprintf(f, "record_folder = %s\n", g_settings.rec_dir);
         fprintf(f, "mods_off = %s\n", g_settings.mods_off);
+        fprintf(f, "online_join = %s\n", g_settings.online_join);
+        fprintf(f, "online_relay = %s\n", g_settings.online_relay);
+        fprintf(f, "online_room = %s\n", g_settings.online_room);
         fprintf(f, "record_codec = %s\n", g_settings.rec_codec == 1 ? "hevc" : "h264");
         fprintf(f, "record_encoder = %s\n", e[ei]);
         if (bi) fprintf(f, "record_bitrate = %d\n", m[bi]); else fprintf(f, "record_bitrate = auto\n");

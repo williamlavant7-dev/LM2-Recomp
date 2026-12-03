@@ -102,6 +102,11 @@ typedef struct {
     float touch_pos[TOUCH_NCTL][2];
     float touch_scale[TOUCH_NCTL];
     bool touch_hidden[TOUCH_NCTL];
+    // ScareScraper online (services/ldn.c): a host's address to join ("": the local network only), or a relay server
+    // and a room name that every player in the game types the same
+    char online_join[128];
+    char online_relay[128];
+    char online_room[32];
 } Settings;
 
 

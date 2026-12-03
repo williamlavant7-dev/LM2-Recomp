@@ -449,6 +449,7 @@ dist:
 	    while read -r f; do cp -u "$$f" "$(DF)/"; done
 	cp docs/release/HOW-TO-PLAY.txt "$(DIST)/HOW TO PLAY.txt"  # (players: where their game files go)
 	mkdir -p "$(DF)/mods" && cp docs/release/HOW-TO-ADD-MODS.txt "$(DF)/mods/HOW TO ADD MODS.txt"  # (RomFS mods: services/fs.c)
+	mkdir -p "$(DF)/relay" && cp tools/lm2relay.py "$(DF)/relay/"  # (ScareScraper online: the optional relay server, README)
 	! ls "$(DF)" | grep -iE 'lm2game|x264|x265|xvid|postproc'  # (no game code, no GPL codec libraries in the release)
 	# (no path of this machine inside: build/deps-win, debug info, zig's runtime. Not on CI: its paths name no one)
 	if [ "$${CI:-}" != true ]; then \

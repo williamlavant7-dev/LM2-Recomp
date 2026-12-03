@@ -161,6 +161,8 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 | `LARECOMP_FONT` | font file | Use this file for the system fonts the game asks for (.ttf, .otf, .ttc, .bfttf). |
 | `LARECOMP_LDN_PORT` | port | Local Play: the first of the 8 UDP ports copies of the game use to find each other (default 41950). Every copy that should meet needs the same. |
 | `LARECOMP_LDN_PEERS` | `ip[:port],...` | Local Play: also look for games at these addresses (where broadcasts don't reach, e.g. across a VPN). |
+| `LARECOMP_LDN_JOIN` | `host[:port]` | Settings > Online > Join address, for a test run (empty: off). |
+| `LARECOMP_LDN_RELAY` / `LARECOMP_LDN_ROOM` | `host[:port]` / name | Settings > Online > Relay server and Room name, for a test run. |
 
 ## Logging and diagnostics
 

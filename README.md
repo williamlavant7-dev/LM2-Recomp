@@ -29,7 +29,7 @@ attach `files\lm2recomp.log`.
 ## What works
 
 - Story mode and ScareScraper, with saves, the HUD and the menus.
-- ScareScraper **Local Play** between PCs on the same network (see below).
+- ScareScraper **Local Play** between PCs on the same network, and over the internet (see below).
 - **Frame rate** setting: 30, 60, 120, 144, 240 or 360 fps, at the game's normal speed (Settings > Video).
 - Resolution from 720p up to 8K, and Dynamic resolution.
 - Controllers through SDL 3 (DualSense, Xbox and more) and the keyboard, with Switch button positions.
@@ -40,7 +40,8 @@ attach `files\lm2recomp.log`.
 Known issues:
 - Some objects can pop in for a moment the first time a scene starts, while its shaders are prepared. It gets better
   the more you play: prepared shaders are kept in the `cache` folder.
-- ScareScraper Online Play doesn't work (it needs Nintendo's servers).
+- The game's own Online Play menu doesn't work (it needs Nintendo's servers). To play over the internet, use Local
+  Play with the Online settings (see below).
 - Only Windows is tested. The macOS, Linux, Android and iOS code from LAS Recomp is still here, renamed but untested.
 
 ## ScareScraper Local Play
@@ -52,6 +53,27 @@ Play ScareScraper together on PCs on the same home network, each with LM2 Recomp
 3. The first time, Windows may ask whether LM2 Recomp may use the network: allow it on private networks.
 
 It uses UDP ports 41950 to 41957. Playing alone is Local Play with nobody joining, as before.
+
+### Over the internet
+
+Friends in different homes can play too. One of you hosts:
+
+1. **The host** sets up a port forward on their router: UDP port **41950** to their PC (the router's settings page
+   calls it "port forwarding" or "virtual server"). Then they look up their public IP address (search "what is my
+   IP") and send it to their friends, with the port: for example `203.0.113.5:41950`.
+2. The host opens ScareScraper > Local Play > **Create ScareScraper**, as above.
+3. **Each friend** opens Settings (F1) > **Online** and types that into **Join address**. Then they open Local Play
+   and press **Refresh**: the host's game shows up. Pick it to join.
+
+When a port forward isn't possible, there are two other ways:
+- A free "virtual LAN" app such as Tailscale or ZeroTier puts your PCs on one private network. The friends then type
+  the host's address in that app (and `:41950`) into Join address. No router settings needed.
+- A **relay server**: `relay\lm2relay.py` in the `files` folder (Python 3), run on a computer that every player can
+  reach, for example a small rented server: `python lm2relay.py` (it uses UDP port 41940). Every player, the host
+  too, types its address into Settings > Online > **Relay server** and the same **Room name**, then plays Local Play
+  as usual.
+
+Clear Join address and Relay server to play on your own network again.
 
 ## System requirements
 

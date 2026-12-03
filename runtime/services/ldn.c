@@ -38,6 +38,7 @@ typedef int sock_t;
 #include "../hle.h"
 #include "../ipc.h"
 #include "../platform.h"
+#include "../settings.h"
 #include "ldn_net.h"
 
 #define LDN_RESULT_NOT_FOUND (203u | (64u << 9))     // Connect: no network to join (nn::ldn::ResultConnectionFailed)
@@ -111,6 +112,66 @@ uint32_t ldn_my_ip(void) {
 
 // ------------------------------------------------------------------ the PC's UDP port
 
+// ------------------------------------------------------------------ online (Settings > Online)
+// Over the internet, two ways:
+//   - Join address: a scan also asks the host's address (its public IP and port; the host forwards that UDP port on
+//     its router to its PC). Everything else is as on the local network: the joiner's messages open its own router's
+//     way back, and it sends a sign of life every second, which keeps it open.
+//   - Relay server (tools/lm2relay.py, on any PC every player can reach) and a room name: every message goes to the
+//     relay, which hands it to the room's other players. No router needs setting up. The local network isn't used
+//     then. A member behind the relay is known by a made-up address, 240.0.0.<its id at the relay>.
+// LARECOMP_LDN_JOIN / LARECOMP_LDN_RELAY / LARECOMP_LDN_ROOM: the same for test runs.
+#define RELAY_PORT 41940
+#define RELAY_ALL 0             // (to the relay: every other player in the room)
+#define RELAY_ALIVE 0xFFFFFFFFu  // (to the relay: only a sign of life)
+static struct {
+    int relay_on, join_on;
+    struct sockaddr_in relay, join;
+    char room[32];
+} net;
+
+static struct sockaddr_in relay_member(uint32_t id) {
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET, a.sin_addr.s_addr = htonl(0xF0000000u | id), a.sin_port = htons(1);
+    return a;
+}
+static int is_relay_member(const struct sockaddr_in *a) { return (ntohl(a->sin_addr.s_addr) >> 28) == 0xF; }
+
+// host[:port] (a name or an IPv4 address) -> address; 0 when it can't be found
+static int resolve(const char *s, int def_port, struct sockaddr_in *out) {
+    char host[128];
+    snprintf(host, sizeof host, "%s", s);
+    char *e = host + strlen(host);
+    while (e > host && (e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+    char *h = host;
+    while (*h == ' ' || *h == '\t') h++;
+    int port = def_port;
+    char *colon = strrchr(h, ':');
+    if (colon) *colon = 0, port = atoi(colon + 1);
+    if (!*h || port <= 0 || port > 65535) return 0;
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_INET, hints.ai_socktype = SOCK_DGRAM;
+    if (getaddrinfo(h, NULL, &hints, &res) != 0 || !res) return 0;
+    *out = *(struct sockaddr_in *)res->ai_addr;
+    out->sin_port = htons((uint16_t)port);
+    freeaddrinfo(res);
+    return 1;
+}
+
+static void relay_send(uint32_t to, const void *data, size_t n) {
+    static uint8_t buf[6 + 32 + 4 + HDR + 0x10000 + 16];
+    size_t rl = strlen(net.room);
+    if (n > sizeof buf - 42) return;
+    memcpy(buf, "LM2R", 4);
+    buf[4] = 1, buf[5] = (uint8_t)rl;
+    memcpy(buf + 6, net.room, rl);
+    memcpy(buf + 6 + rl, &to, 4);
+    if (n) memcpy(buf + 10 + rl, data, n);
+    sendto(g.sock, (const char *)buf, (int)(10 + rl + n), 0, (const struct sockaddr *)&net.relay, sizeof net.relay);
+}
+
 static void send_msg(const struct sockaddr_in *to, int type, const void *body, size_t n) {
     static uint8_t buf[HDR + 0x10000 + 16];  // (g.mu is held by every caller)
     if (g.sock == BAD_SOCK || n > sizeof buf - HDR) return;
@@ -118,6 +179,10 @@ static void send_msg(const struct sockaddr_in *to, int type, const void *body, s
     buf[4] = PROTO, buf[5] = (uint8_t)type, buf[6] = buf[7] = 0;
     memcpy(buf + 8, &g.inst, 4);
     if (n) memcpy(buf + HDR, body, n);
+    if (net.relay_on) {
+        if (is_relay_member(to)) relay_send(ntohl(to->sin_addr.s_addr) & 0x0FFFFFFF, buf, HDR + n);
+        return;  // (with a relay, only its room)
+    }
     sendto(g.sock, (const char *)buf, (int)(HDR + n), 0, (const struct sockaddr *)to, sizeof *to);
 }
 
@@ -180,6 +245,12 @@ static int lan_start(void) {
 // Every port another copy may have, on the local network and on this PC; and LARECOMP_LDN_PEERS (ip[:port],...) for
 // networks where broadcasts don't arrive
 static void send_scan(void) {
+    if (net.relay_on) {
+        struct sockaddr_in all = relay_member(RELAY_ALL);
+        send_msg(&all, M_SCAN, NULL, 0);
+        return;
+    }
+    if (net.join_on) send_msg(&net.join, M_SCAN, NULL, 0);
     int base = port_base();
     for (int i = 0; i < PORT_TRIES; i++) {
         struct sockaddr_in b = addr_of(INADDR_BROADCAST, (uint16_t)(base + i));
@@ -201,6 +272,32 @@ static void send_scan(void) {
         p += n + (p[n] == ',');
     }
 }
+
+// The online settings as they are when the game opens Local Play (they can change in the menu between games).
+static void online_config(void) {
+    const char *join = getenv("LARECOMP_LDN_JOIN") ? getenv("LARECOMP_LDN_JOIN") : g_settings.online_join;
+    const char *relay = getenv("LARECOMP_LDN_RELAY") ? getenv("LARECOMP_LDN_RELAY") : g_settings.online_relay;
+    const char *room = getenv("LARECOMP_LDN_ROOM") ? getenv("LARECOMP_LDN_ROOM") : g_settings.online_room;
+    net.relay_on = relay[0] && resolve(relay, RELAY_PORT, &net.relay);
+    net.join_on = !net.relay_on && join[0] && resolve(join, LDN_PORT_BASE, &net.join);
+    snprintf(net.room, sizeof net.room, "%s", room[0] ? room : "LM2");
+    char a[32];
+    if (net.relay_on) {
+        inet_ntop(AF_INET, &net.relay.sin_addr, a, sizeof a);
+        LOG("[ldn] online through the relay %s:%u, room \"%s\"\n", a, ntohs(net.relay.sin_port), net.room);
+        relay_send(RELAY_ALIVE, NULL, 0);
+    } else if (relay[0]) {
+        LOG("[ldn] relay server \"%s\" not found: local network only\n", relay);
+    }
+    if (net.join_on) {
+        inet_ntop(AF_INET, &net.join.sin_addr, a, sizeof a);
+        LOG("[ldn] also looking for a game at %s:%u\n", a, ntohs(net.join.sin_port));
+    } else if (join[0] && !net.relay_on) {
+        LOG("[ldn] join address \"%s\" not found\n", join);
+    }
+}
+
+int ldn_lan_port(void) { return g.sock != BAD_SOCK ? g.port : port_base(); }
 
 // ------------------------------------------------------------------ the network
 
@@ -443,10 +540,16 @@ static void *rx_thread(void *arg) {
         socklen_t fl = sizeof from;
         int r = (int)recvfrom(g.sock, (char *)buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
         pthread_mutex_lock(&g.mu);
-        if (r > 0) on_msg(&from, buf, (size_t)r);
+        if (r >= 10 && net.relay_on && !memcmp(buf, "LM2R", 4) && same_addr(&from, &net.relay)) {
+            uint32_t id;  // (from the relay: "LM2R", version, 0, the sender's id, its message)
+            memcpy(&id, buf + 6, 4);
+            struct sockaddr_in member = relay_member(id & 0x0FFFFFFF);
+            on_msg(&member, buf + 10, (size_t)r - 10);
+        } else if (r > 0) on_msg(&from, buf, (size_t)r);
         uint64_t now = plat_now_ns();
         if (now >= next_beat) {  // once a second: signs of life, and who has gone quiet
             next_beat = now + 1000000000ull;
+            if (net.relay_on) relay_send(RELAY_ALIVE, NULL, 0);
             if (g.state == ST_ACCESS_POINT_CREATED) {
                 host_send_update(-1);
                 for (int i = 1; i < NODES; i++)
@@ -574,7 +677,7 @@ static void ldn_user(Service *s, IpcReq *req, IpcResp *resp) {
     case 5: memcpy(resp->data, g.net_config, 0x20); resp_size(resp, 0x20); break;  // GetNetworkConfig
     case 100: resp->copy_handles[resp->ncopy++] = g.ev_r; break;  // AttachStateChangeEvent
     case 102: case 103: scan(req, resp); break;  // Scan / ScanPrivate
-    case 200: lan_start(); set_state(ST_ACCESS_POINT); break;  // OpenAccessPoint
+    case 200: if (lan_start()) online_config(); set_state(ST_ACCESS_POINT); break;  // OpenAccessPoint
     case 201:  // CloseAccessPoint
         if (g.state == ST_ACCESS_POINT_CREATED) host_close();
         set_state(ST_INITIALIZED);
@@ -605,7 +708,7 @@ static void ldn_user(Service *s, IpcReq *req, IpcResp *resp) {
         break;
     }
     case 207: g.info[0x50 + 0x12] = IN(uint8_t, 0); break;  // SetStationAcceptPolicy
-    case 300: lan_start(); g.reason = DR_NONE; set_state(ST_STATION); break;  // OpenStation
+    case 300: if (lan_start()) online_config(); g.reason = DR_NONE; set_state(ST_STATION); break;  // OpenStation
     case 301: station_leave(); set_state(ST_INITIALIZED); break;  // CloseStation
     case 302: case 303: connect_network(req, resp); break;  // Connect / ConnectPrivate
     case 304: station_leave(); g.reason = DR_BY_USER; set_state(ST_STATION); break;  // Disconnect
