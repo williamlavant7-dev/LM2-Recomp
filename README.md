@@ -55,6 +55,10 @@ Play ScareScraper together on PCs on the same home network, each with LM2 Recomp
 Set your name in Settings (F1) > Online > **Player name** (up to 10 characters; it applies the next time the game
 starts). Without one, everyone is called Luigi.
 
+**Player Finder:** Settings (F1) > Online lists the games hosted on your network while it's open (**Find Players**:
+the host's name and how many players are in), shows whether you are hosting or in a game, and **Your address**, which
+a friend on another network types into **Direct Join** > Join address (A or a click copies it).
+
 It uses UDP ports 41950 to 41957. Playing alone is Local Play with nobody joining, as before.
 
 ### Over the internet

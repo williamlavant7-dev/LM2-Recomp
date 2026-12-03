@@ -997,8 +997,18 @@ static void tab_recording(void) {
     opt_end();
 }
 
-// ScareScraper online (services/ldn.c): the settings apply the next time the game opens Local Play
+// ScareScraper online (services/ldn.c): the Player Finder (the games other copies host, found while the tab is open),
+// and the settings, which apply the next time the game opens Local Play. Hosting and joining stay the game's own
+// (its Local Play menu and lobby, with its ready marks): the tab says where to go there.
 extern "C" int ldn_lan_port(void);
+typedef struct {
+    char host[0x21];
+    char addr[32];
+    int players, max;
+} LdnGame;  // (services/ldn.c)
+extern "C" int ldn_finder_games(LdnGame *out, int max, int take_settings);
+extern "C" int ldn_finder_status(char *host, int *players, int *max);
+extern "C" int ldn_finder_my_address(char *out, size_t cap);
 static void tab_online(void) {
     opt_begin("##online", ImGui::GetFontSize() / 34);
     opt_section("Player");
@@ -1006,17 +1016,66 @@ static void tab_online(void) {
                  "The name other players see in ScareScraper's lobbies. Up to 10 characters. Applies the next time "
                  "the game starts."))
         settings_save();
-    opt_section("ScareScraper online");
-    if (opt_text("Join address", g_settings.online_join, sizeof g_settings.online_join, "Off",
-                 "To join a friend over the internet: their address and port, e.g. 203.0.113.5:41950. Then open Local "
-                 "Play and press Refresh. Leave it empty to play on your own network."))
-        settings_save();
-    char port[16];
-    snprintf(port, sizeof port, "%d", ldn_lan_port());
+
+    bool typing = opt_text_editing("Join address") || opt_text_editing("Relay server") || opt_text_editing("Room name");
+    LdnGame games[16];
+    int ngames = ldn_finder_games(games, 16, !typing);
+    opt_section("Find Players");
+    if (ngames < 0) {
+        opt_shown_next();
+        opt_action("No network", "", "Local Play couldn't open a UDP port from 41950 to 41957 on this PC.", true, false);
+    } else if (!ngames) {
+        opt_disable_next();
+        opt_action("Looking for games...", "",
+                   "Games hosted on your network show up here. None? The host must be in its lobby, on the same "
+                   "network (not guest Wi-Fi), with LM2 Recomp allowed in the Windows firewall.",
+                   true, false);
+    }
+    for (int i = 0; i < ngames; i++) {
+        char value[64], desc[256];
+        snprintf(value, sizeof value, L("%d/%d players"), games[i].players, games[i].max);
+        snprintf(desc, sizeof desc,
+                 L("To join: in the game, ScareScraper > Local Play, Refresh, pick %s. (%s)"),
+                 games[i].host, games[i].addr);
+        ImGui::PushID(i);
+        opt_shown_next();
+        opt_action(games[i].host, value, desc, false, games[i].players < games[i].max);
+        ImGui::PopID();
+    }
+
+    char line[96], host[0x21];
+    int players = 0, max = 0;
+    opt_section("Your game");
+    int st = ldn_finder_status(host, &players, &max);
+    if (st == 1) snprintf(line, sizeof line, L("Hosting, %d/%d players"), players, max);
+    else if (st == 2) snprintf(line, sizeof line, L("In %s's game, %d/%d players"), host, players, max);
+    else snprintf(line, sizeof line, "%s", L("Not in a game"));
     opt_shown_next();
-    opt_action("Your port", port,
-               "To host for friends over the internet: forward this UDP port on your router to this PC, and give them "
-               "your public IP address and this port.", true, false);
+    opt_action("Status", line,
+               "To host: in the game, ScareScraper > Local Play > Create ScareScraper.",
+               true, false);
+    static char my_addr[48];
+    static double addr_at = -10, copied_at = -10;
+    double now = ImGui::GetTime();
+    if (now - addr_at > 2) {
+        addr_at = now;
+        if (!ldn_finder_my_address(my_addr, sizeof my_addr)) snprintf(my_addr, sizeof my_addr, "%s", L("No network"));
+    }
+    opt_shown_next();
+    if (opt_action("Your address", now - copied_at < 2 ? L("Copied") : my_addr,
+                   "For a friend's Join address. A / click copies it. Over the internet: your public IP with this "
+                   "port, forwarded (UDP) on your router.",
+                   true, false)) {
+        ImGui::SetClipboardText(my_addr);
+        copied_at = now;
+    }
+
+    opt_section("Direct Join");
+    if (opt_text("Join address", g_settings.online_join, sizeof g_settings.online_join, "Off",
+                 "To join a friend on another network: their address and port, e.g. 203.0.113.5:41950. Their game then "
+                 "shows up in Find Players and in the game's Local Play list. Leave it empty to play on your own "
+                 "network."))
+        settings_save();
     opt_section("Relay server");
     if (opt_text("Relay server", g_settings.online_relay, sizeof g_settings.online_relay, "Off",
                  "For when hosting doesn't work (no port forward): a relay server's address, the same for every player. "

@@ -200,7 +200,16 @@ static int port_base(void) {
 
 static void *rx_thread(void *arg);
 
+// (the game's Local Play and the Player Finder tab, on the menu's thread, both start it)
+static int lan_start_once(void);
 static int lan_start(void) {
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    int r = lan_start_once();
+    pthread_mutex_unlock(&mu);
+    return r;
+}
+static int lan_start_once(void) {
     if (g.started) return g.sock != BAD_SOCK;
     g.started = 1;
 #ifdef _WIN32
@@ -298,6 +307,112 @@ static void online_config(void) {
 }
 
 int ldn_lan_port(void) { return g.sock != BAD_SOCK ? g.port : port_base(); }
+
+// ------------------------------------------------------------------ Player Finder (Settings > Online)
+// The games of copies that host, as the tab shows them while it's open: it scans every 2 s on its own (the game scans
+// only while its Local Play list is open), and every answer is kept here with when it came, whatever the game is
+// doing. Joining stays the game's: the tab says whose game to pick in its list.
+typedef struct {
+    struct sockaddr_in addr;
+    uint8_t info[NI_SIZE];
+    uint64_t seen;
+} Seen;
+static Seen seen_games[16];
+#define SEEN_FOR_NS 5000000000ull
+
+static void finder_note(const struct sockaddr_in *from, const uint8_t *ni) {  // (g.mu held)
+    uint64_t now = plat_now_ns();
+    int slot = -1;
+    for (int i = 0; i < 16; i++) {
+        if (seen_games[i].seen && !memcmp(seen_games[i].info + 0x10, ni + 0x10, 0x10)) { slot = i; break; }
+        if (slot < 0 && (!seen_games[i].seen || now - seen_games[i].seen > SEEN_FOR_NS)) slot = i;
+    }
+    if (slot < 0) return;
+    // (a copy on this PC answers both the broadcast and the loopback scan: the network address is the one to show)
+    int loopback = (ntohl(from->sin_addr.s_addr) >> 24) == 127;
+    int had = seen_games[slot].seen && !memcmp(seen_games[slot].info + 0x10, ni + 0x10, 0x10);
+    if (!loopback || !had || (ntohl(seen_games[slot].addr.sin_addr.s_addr) >> 24) == 127) seen_games[slot].addr = *from;
+    memcpy(seen_games[slot].info, ni, NI_SIZE);
+    seen_games[slot].seen = now;
+}
+
+typedef struct {
+    char host[0x21];   // the host's player name
+    char addr[32];     // where it answered from (ip:port; "relay" through a relay server)
+    int players, max;
+} LdnGame;
+
+static void copy_name(char *out, const uint8_t *ni, int node) {
+    memcpy(out, NODE(ni, node) + 0x0C, 0x20);
+    out[0x20] = 0;
+    if (!out[0]) snprintf(out, 0x21, "?");
+}
+
+// The tab's list, called every frame it's shown: starts the PC's port if the game hasn't yet, takes up a change of the
+// Online settings while no game is on (in one the game's own setup stays until it ends; take_settings 0 while one is
+// being typed), and scans every 2 s.
+int ldn_finder_games(LdnGame *out, int max, int take_settings) {
+    static uint64_t next_scan;
+    static char applied[300];
+    if (!lan_start()) return -1;
+    pthread_mutex_lock(&g.mu);
+    char want[300];
+    snprintf(want, sizeof want, "%s|%s|%s", g_settings.online_join, g_settings.online_relay, g_settings.online_room);
+    if (take_settings && strcmp(want, applied) && g.state != ST_ACCESS_POINT_CREATED && g.state != ST_STATION_CONNECTED) {
+        snprintf(applied, sizeof applied, "%s", want);
+        online_config();
+    }
+    uint64_t now = plat_now_ns();
+    if (now >= next_scan) {
+        next_scan = now + 2000000000ull;
+        send_scan();
+    }
+    int n = 0;
+    for (int i = 0; i < 16 && n < max; i++) {
+        const Seen *s = &seen_games[i];
+        if (!s->seen || now - s->seen > SEEN_FOR_NS) continue;
+        LdnGame *o = &out[n++];
+        copy_name(o->host, s->info, 0);
+        if (is_relay_member(&s->addr)) snprintf(o->addr, sizeof o->addr, "relay");
+        else {
+            char a[24];
+            inet_ntop(AF_INET, &s->addr.sin_addr, a, sizeof a);
+            snprintf(o->addr, sizeof o->addr, "%s:%u", a, ntohs(s->addr.sin_port));
+        }
+        o->players = s->info[0x50 + 0x17], o->max = s->info[0x50 + 0x16];
+    }
+    pthread_mutex_unlock(&g.mu);
+    return n;
+}
+
+// This copy's own game, for the tab: 1 hosting, 2 joined someone's, 0 neither; host: the host's name
+int ldn_finder_status(char *host, int *players, int *max) {
+    pthread_mutex_lock(&g.mu);
+    int st = g.state == ST_ACCESS_POINT_CREATED ? 1 : g.state == ST_STATION_CONNECTED ? 2 : 0;
+    if (st) {
+        copy_name(host, g.info, 0);
+        *players = g.info[0x50 + 0x17], *max = g.info[0x50 + 0x16];
+    }
+    pthread_mutex_unlock(&g.mu);
+    return st;
+}
+
+// This PC's address on the local network (the one its traffic leaves by) and the port: what a friend types into Join
+// address. (Connecting a UDP socket only picks the route: nothing is sent.)
+int ldn_finder_my_address(char *out, size_t cap) {
+    sock_t s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == BAD_SOCK) return 0;
+    struct sockaddr_in to = addr_of(0xC0000201u, 9), me;  // (192.0.2.1: a documentation address, never reached)
+    socklen_t ml = sizeof me;
+    int ok = connect(s, (struct sockaddr *)&to, sizeof to) == 0 && getsockname(s, (struct sockaddr *)&me, &ml) == 0 &&
+             me.sin_addr.s_addr != 0;
+    sock_close(s);
+    if (!ok) return 0;
+    char a[24];
+    inet_ntop(AF_INET, &me.sin_addr, a, sizeof a);
+    snprintf(out, cap, "%s:%d", a, ldn_lan_port());
+    return 1;
+}
 
 // ------------------------------------------------------------------ the network
 
@@ -492,6 +607,7 @@ static void on_msg(const struct sockaddr_in *from, const uint8_t *m, size_t len)
         if (g.state == ST_ACCESS_POINT_CREATED) send_msg(from, M_ADVERTISE, g.info, NI_SIZE);
         break;
     case M_ADVERTISE:
+        if (n >= NI_SIZE) finder_note(from, b);
         if (n < NI_SIZE || g.state != ST_STATION) break;
         for (int i = 0; i < g.nfound; i++)
             if (!memcmp(g.found[i].info + 0x10, b + 0x10, 0x10)) { memcpy(g.found[i].info, b, NI_SIZE); return; }
