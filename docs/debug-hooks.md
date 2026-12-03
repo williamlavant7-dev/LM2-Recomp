@@ -90,6 +90,8 @@ Comma-separated entries, each starting with a frame:
 - `frame:key:<SDL key name>:frames`, `frame:pad:<button>:frames`: hold a key or controller button (names as in the
   `bind_*` lines of `larecomp.ini`, e.g. `Z`, `Keypad 0`, `south`, `ltrigger`).
 - `frame:lstick:<x>/<y>:frames`: hold the left stick at raw SDL units.
+- `frame:gyro:<x>/<y>/<z>:frames`: turn the controller at that many degrees per second about SDL's axes (x: + tips
+  the top up). With any gyro entry the controller's motion comes from the script for the whole run.
 - `frame:sdlkey:<key>:frames`, `frame:sdlpad:<button>:frames`, `frame:sdlaxis:<axis>=<value>:frames`: send real SDL
   events, which reach menus and the on-screen keyboard first.
 - `frame:type:<text>`: type text as key events (`{Escape}` presses that key). No `,` or `:` in the text.

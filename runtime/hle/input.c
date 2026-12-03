@@ -314,7 +314,7 @@ bool input_user_blocked(const SDL_Event *e) {
     case SDL_EVENT_MOUSE_WHEEL:
     case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_AXIS_MOTION: case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP: case SDL_EVENT_JOYSTICK_ADDED: case SDL_EVENT_JOYSTICK_AXIS_MOTION:
-    case SDL_EVENT_JOYSTICK_BUTTON_DOWN: case SDL_EVENT_JOYSTICK_BUTTON_UP:
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN: case SDL_EVENT_JOYSTICK_BUTTON_UP: case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
         return true;
     default:
         return false;
@@ -429,9 +429,101 @@ static bool pad_at_rest(void) {
     int32_t lx = pad_lx, ly = pad_ly, rx = pad_rx, ry = pad_ry;
     return !pad_buttons && abs(lx) < 8000 && abs(ly) < 8000 && abs(rx) < 8000 && abs(ry) < 8000;
 }
+
+// Motion: the game's controller's gyro and accelerometer (DualSense, DualShock 4, Switch Pro...), as the Switch's
+// SixAxisSensorState has them (hid_sixaxis_states). Switch axes: x right, y away from the player, z up out of the face;
+// acceleration in g with gravity as read (-1 on z lying flat), angular velocity in revolutions per second, angle its
+// integral, direction the controller's x / y / z axes in the world (rows), integrated from the gyro. SDL's are x right,
+// y up, z toward the player, acceleration the other way round, in m/s^2 and rad/s.
+typedef struct {
+    bool live;               // a controller with both sensors is in use (else the still-and-level state)
+    int64_t dt_ns, samples;  // the last gyro sample's interval, gyro samples so far
+    float acc[3], gyro[3], angle[3], dir[3][3];
+} Motion;
+static SDL_SpinLock motion_lock;
+static Motion motion;          // (motion_lock: written by the event loop, read by the game's pad poll)
+static uint64_t motion_gyro_ts; // the last gyro sample's sensor timestamp (ns), 0: none yet
+static bool motion_test;       // LARECOMP_HOST_INPUT gyro: the script's motion, not a controller's
+
+static void motion_level(bool live) {
+    SDL_LockSpinlock(&motion_lock);
+    memset(&motion, 0, sizeof motion);
+    motion.live = live, motion.dt_ns = 5000000;
+    motion.acc[2] = -1.0f;
+    motion.dir[0][0] = motion.dir[1][1] = motion.dir[2][2] = 1.0f;
+    SDL_UnlockSpinlock(&motion_lock);
+    motion_gyro_ts = 0;
+}
+static void v3_rotate(float *v, const float *k, float c, float s) {  // about unit axis k (Rodrigues)
+    float kv = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+    float x[3] = {k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]};
+    for (int i = 0; i < 3; i++) v[i] = v[i] * c + x[i] * s + k[i] * kv * (1 - c);
+}
+static void v3_norm(float *v) {
+    float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (l > 0) v[0] /= l, v[1] /= l, v[2] /= l;
+}
+// One gyro sample (Switch axes, revolutions per second) over dt_ns: the angle and direction move with it.
+static void motion_gyro(const float *w_in, int64_t dt_ns) {
+    float w[3] = {w_in[0], w_in[1], w_in[2]};
+    // The SDK's default GyroscopeZeroDriftMode (Standard) holds a resting controller still: a gyro's leftover bias
+    // at rest (well under 1 deg/s) would otherwise turn into a slow creep of the aim. (0.002 rev/s: 0.72 deg/s)
+    if (sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) < 0.002f) w[0] = w[1] = w[2] = 0;
+    float dt = (float)dt_ns * 1e-9f;
+    SDL_LockSpinlock(&motion_lock);
+    Motion *m = &motion;
+    float ww[3];  // the rotation axis in the world: the controller's axes weighted by the rates
+    for (int i = 0; i < 3; i++) ww[i] = w[0] * m->dir[0][i] + w[1] * m->dir[1][i] + w[2] * m->dir[2][i];
+    float l = sqrtf(ww[0] * ww[0] + ww[1] * ww[1] + ww[2] * ww[2]);
+    if (l > 0) {
+        float k[3] = {ww[0] / l, ww[1] / l, ww[2] / l}, a = l * 2 * SDL_PI_F * dt, c = cosf(a), s = sinf(a);
+        for (int r = 0; r < 3; r++) v3_rotate(m->dir[r], k, c, s);
+        // (kept orthonormal: float error would otherwise skew the matrix over a long session)
+        float *x = m->dir[0], *y = m->dir[1], *z = m->dir[2];
+        v3_norm(x);
+        float d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+        for (int i = 0; i < 3; i++) y[i] -= d * x[i];
+        v3_norm(y);
+        z[0] = x[1] * y[2] - x[2] * y[1], z[1] = x[2] * y[0] - x[0] * y[2], z[2] = x[0] * y[1] - x[1] * y[0];
+    }
+    for (int i = 0; i < 3; i++) m->gyro[i] = w[i], m->angle[i] += w[i] * dt;
+    m->dt_ns = dt_ns, m->samples++;
+    SDL_UnlockSpinlock(&motion_lock);
+}
+static void motion_sensor_event(const SDL_GamepadSensorEvent *e) {
+    if (motion_test || !pad || e->which != SDL_GetGamepadID(pad)) return;
+    const float *d = e->data;
+    if (e->sensor == SDL_SENSOR_ACCEL) {
+        const float g = SDL_STANDARD_GRAVITY;
+        SDL_LockSpinlock(&motion_lock);
+        motion.acc[0] = -d[0] / g, motion.acc[1] = d[2] / g, motion.acc[2] = -d[1] / g;
+        SDL_UnlockSpinlock(&motion_lock);
+    } else if (e->sensor == SDL_SENSOR_GYRO) {
+        float w[3] = {d[0] / (2 * SDL_PI_F), -d[2] / (2 * SDL_PI_F), d[1] / (2 * SDL_PI_F)};
+        uint64_t ts = e->sensor_timestamp;
+        int64_t dt = motion_gyro_ts && ts > motion_gyro_ts ? (int64_t)(ts - motion_gyro_ts) : 0;
+        if (dt > 50000000) dt = 0;  // (a gap: the controller was idle or reconnecting)
+        motion_gyro_ts = ts;
+        motion_gyro(w, dt);
+    }
+}
+// The game's controller changed (or went): its sensors on, the last one's off, and the state level again.
+static void motion_use(SDL_Gamepad *old) {
+    if (old && old != pad) {
+        SDL_SetGamepadSensorEnabled(old, SDL_SENSOR_GYRO, false);
+        SDL_SetGamepadSensorEnabled(old, SDL_SENSOR_ACCEL, false);
+    }
+    if (motion_test) return;
+    bool live = pad && SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) && SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) &&
+                SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_GYRO, true) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
+    motion_level(live);
+    if (pad) LOG("[input] motion: %s\n", live ? "gyro and accelerometer" : "none (held still and level)");
+}
+
 static void use_pad(SDL_JoystickID id, const char *why) {
     SDL_Gamepad *g = SDL_GetGamepadFromID(id);
     if (!g || g == pad) return;
+    SDL_Gamepad *old = pad;
     if (pad) {
         led_restore("controller changed");
         SDL_RumbleGamepad(pad, 0, 0, 0);
@@ -441,6 +533,7 @@ static void use_pad(SDL_JoystickID id, const char *why) {
     LOG("[input] gamepad: %s%s\n", SDL_GetGamepadName(pad), why);
     note_family();
     recompute_pad();
+    motion_use(old);
 }
 #ifdef __ANDROID__
 // Android lists other input devices as gamepads too (a wireless keyboard / mouse receiver's media keys: "Logitech USB
@@ -513,6 +606,7 @@ void input_handle_event(const SDL_Event *e) {
         if (g && g == pad) {
             SDL_RumbleGamepad(pad, 0, 0, 0);
             pad = NULL;
+            motion_use(NULL);
             led_forget();  // (gone: it shows its own colour when it comes back)
             rumble_clear(); rumble_last_lo = rumble_last_hi = 0; rumble_warned = false;
         }
@@ -565,6 +659,9 @@ void input_handle_event(const SDL_Event *e) {
         // the controller in use (a stick or trigger well off centre - not drift; a press: above): the touch controls hide
         if (abs(e->gaxis.value) > 12000) touch_pad_used();
         break;
+    case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+        motion_sensor_event(&e->gsensor);
+        break;
     }
 }
 
@@ -578,6 +675,9 @@ static _Atomic int32_t script_lx, script_ly, script_rx, script_ry;
 // LARECOMP_HOST_INPUT="frame:key:<SDL key name>:frames,frame:pad:<button>:frames,..." holds a host key / controller
 //   button (names as in lm2recomp.ini's bind_* lines: "Z", "Keypad 0", "south", "ltrigger"...);
 //   "frame:lstick:<x>/<y>:frames" holds the controller's left stick there (raw SDL units, y up: a drifting stick).
+//   "frame:gyro:<x>/<y>/<z>:frames" turns the controller at that many degrees per second about SDL's axes (x right:
+//   + tips the top up; y up: + turns it left; z toward the player: + rolls it left); with any gyro step, the game's
+//   controller's motion is the script's for the whole run (held still between steps).
 // "frame:type:<text>" types <text> as real key events (down, text, up per character), through the overlay menu / name
 //   entry first like a player's typing; "{Escape}" (any SDL key name) presses that key. No ',' or ':' in <text>.
 // "frame:sdlpad:<button>:frames" / "frame:sdlkey:<key>:frames" hold a controller button / key as real events (down
@@ -713,6 +813,7 @@ static void host_test_frame(uint64_t frame) {
         uint8_t keys[SDL_SCANCODE_COUNT] = {0};
         uint32_t padm = 0;
         int32_t sx = 0, sy = 0;
+        float gx = 0, gy = 0, gz = 0;
         snprintf(buf, cap, "%s", hspec);
         char *save = NULL;
         for (char *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
@@ -722,6 +823,11 @@ static void host_test_frame(uint64_t frame) {
             if (!strcmp(dev, "type") || !strcmp(dev, "sdlpad") || !strcmp(dev, "sdlaxis") || !strcmp(dev, "sdlkey") || !strcmp(dev, "shot") ||
                 !strcmp(dev, "resize") || !strcmp(dev, "move") || !strcmp(dev, "mouse")) {
                 test_push(frame, start, len, dev, name);
+                continue;
+            }
+            if (!strcmp(dev, "gyro")) {  // (from the first frame on, the controller's motion is the script's)
+                if (!motion_test) motion_test = true, motion_level(true), LOG("[input] test: scripted motion\n");
+                if (frame >= start && frame < start + len) sscanf(name, "%f/%f/%f", &gx, &gy, &gz);
                 continue;
             }
             if (frame < start || frame >= start + len) continue;
@@ -735,6 +841,14 @@ static void host_test_frame(uint64_t frame) {
         test_lx = sx, test_ly = sy;
         if (kch) recompute_keyboard();
         if (pch) recompute_pad();
+        if (motion_test) {  // one gyro sample a frame, through the same conversion as a controller's (SDL axes, rad/s)
+            const float r = SDL_PI_F / 180 / (2 * SDL_PI_F);
+            float w[3] = {gx * r, -gz * r, gy * r};
+            motion_gyro(w, 16666667);
+            SDL_LockSpinlock(&motion_lock);  // gravity, as the turned controller would feel it
+            for (int i = 0; i < 3; i++) motion.acc[i] = -motion.dir[i][2];
+            SDL_UnlockSpinlock(&motion_lock);
+        }
     }
     if (bspec) {
         snprintf(buf, cap, "%s", bspec);
@@ -988,12 +1102,23 @@ HLE_FUNC32("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_
     int n = (int)GARG(1);
     if (n <= 0) { GRET(0); return; }
     static int64_t sample;
+    Motion m;
+    SDL_LockSpinlock(&motion_lock);
+    m = motion;
+    SDL_UnlockSpinlock(&motion_lock);
     memset(s, 0, 0x60);
-    *(int64_t *)s = 5000000;  // (5 ms between samples)
-    *(int64_t *)(s + 8) = ++sample;
+    *(int64_t *)s = m.live ? m.dt_ns : 5000000;  // (still: 5 ms between samples)
+    *(int64_t *)(s + 8) = m.live ? m.samples : ++sample;
     float *f = (float *)(s + 0x10);
-    f[2] = -1.0f;                            // acceleration: 1 g down
-    f[9] = f[13] = f[17] = 1.0f;             // direction: identity (0x34, 0x44, 0x54)
+    if (m.live) {
+        memcpy(f, m.acc, sizeof m.acc);
+        memcpy(f + 3, m.gyro, sizeof m.gyro);
+        memcpy(f + 6, m.angle, sizeof m.angle);
+        memcpy(f + 9, m.dir, sizeof m.dir);
+    } else {
+        f[2] = -1.0f;                        // acceleration: 1 g down
+        f[9] = f[13] = f[17] = 1.0f;         // direction: identity (0x34, 0x44, 0x54)
+    }
     *(uint32_t *)(s + 0x58) = 1;             // IsConnected
     GRET(1);
 }
