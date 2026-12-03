@@ -11,7 +11,8 @@ application. The game's code is translated ahead of time into native code, built
 files, and runs with its graphics on Vulkan. No emulator.
 
 > [!NOTE]
-> **Status: beta, Windows only.** Story mode and ScareScraper (solo and Local Play) are playable.
+> **Status: beta.** Story mode and ScareScraper (solo and Local Play) are playable on Windows. Linux and macOS
+> builds are experimental (see "Linux and macOS").
 
 ## Download and play (Windows)
 
@@ -42,7 +43,19 @@ Known issues:
   the more you play: prepared shaders are kept in the `cache` folder.
 - The game's own Online Play menu doesn't work (it needs Nintendo's servers). To play over the internet, use Local
   Play with the Online settings (see below).
-- Only Windows is tested. The macOS, Linux, Android and iOS code from LAS Recomp is still here, renamed but untested.
+- Windows is the tested platform. Linux and macOS are experimental (below); the Android and iOS code from LAS
+  Recomp is still here, untested.
+
+## Linux and macOS (experimental)
+
+- **Linux (x86-64):** download **LM2.Recomp-<version>-linux-x86_64.AppImage**, make it executable
+  (`chmod +x`) and run it. Needs a Vulkan 1.3 graphics driver and a CPU with AVX2. The first time, pick your game
+  files' folder (with `exefs` and `romfs`), as on Windows. Saves, settings and the log (`lm2recomp.log`) are in
+  `~/.local/share/lm2recomp`. Tested so far only in WSL on Windows with software graphics: the title screen, the file
+  select and loading a save into the mission select work. More: [docs/linux.md](docs/linux.md).
+- **macOS (Apple Silicon, macOS 15 or newer):** **LM2.Recomp-<version>-macOS.dmg**: drag the app to Applications.
+  Not tested on a Mac yet: expect problems, and please report them. Saves and settings are
+  in `~/Library/Application Support/com.lm2recomp.lm2recomp`.
 
 ## ScareScraper Local Play
 

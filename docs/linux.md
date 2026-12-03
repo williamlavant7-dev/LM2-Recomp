@@ -2,7 +2,7 @@
 
 Status: **experimental.** The Linux build is the Windows build's Vulkan renderer on the Linux host layer that LAS
 Recomp ships on Linux. LM2 Recomp's own parts (the 32-bit game code, online play) are mostly tested on Windows; the
-README's "Linux" section says what was checked on Linux. aarch64 builds compile but have not been run.
+README's "Linux and macOS" section says what was checked. aarch64 builds compile but have not been run.
 
 ## Running the AppImage
     chmod +x LM2.Recomp-<version>-linux-x86_64.AppImage
