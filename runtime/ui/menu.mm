@@ -1001,6 +1001,11 @@ static void tab_recording(void) {
 extern "C" int ldn_lan_port(void);
 static void tab_online(void) {
     opt_begin("##online", ImGui::GetFontSize() / 34);
+    opt_section("Player");
+    if (opt_text("Player name", g_settings.player_name, sizeof g_settings.player_name, "Luigi",
+                 "The name other players see in ScareScraper's lobbies. Up to 10 characters. Applies the next time "
+                 "the game starts."))
+        settings_save();
     opt_section("ScareScraper online");
     if (opt_text("Join address", g_settings.online_join, sizeof g_settings.online_join, "Off",
                  "To join a friend over the internet: their address and port, e.g. 203.0.113.5:41950. Then open Local "

@@ -52,6 +52,9 @@ Play ScareScraper together on PCs on the same home network, each with LM2 Recomp
 2. The others pick Local Play and press **Refresh**: the game shows up in the list. Pick it to join.
 3. The first time, Windows may ask whether LM2 Recomp may use the network: allow it on private networks.
 
+Set your name in Settings (F1) > Online > **Player name** (up to 10 characters; it applies the next time the game
+starts). Without one, everyone is called Luigi.
+
 It uses UDP ports 41950 to 41957. Playing alone is Local Play with nobody joining, as before.
 
 ### Over the internet

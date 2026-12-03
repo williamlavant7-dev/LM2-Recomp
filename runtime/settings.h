@@ -107,6 +107,8 @@ typedef struct {
     char online_join[128];
     char online_relay[128];
     char online_room[32];
+    // The player's name (services/acc.c: the profile's nickname, which ScareScraper's lobbies show; "": Luigi)
+    char player_name[44];
 } Settings;
 
 
