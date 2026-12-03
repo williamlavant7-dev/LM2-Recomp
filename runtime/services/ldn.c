@@ -141,7 +141,7 @@ uint32_t ldn_my_ip(void) {
 #define RELAY_ALL 0             // (to the relay: every other player in the room)
 #define RELAY_ALIVE 0xFFFFFFFFu  // (to the relay: only a sign of life)
 #define RELAY_LOBBY 0x0FFFFFFEu  // (to the relay: this host's game info, for its answers to searches)
-#define LM2_PUBLIC_SERVER ""    // the public lobby server's address (tools/lm2relay.py): none yet
+#define LM2_PUBLIC_SERVER "138.197.119.82"  // the public lobby server (tools/lm2relay.py; docs/lobby-server.md)
 #define PUBLIC_ROOM "public1"   // (its room: the message version, so another one never meets this one)
 static struct {
     int relay_on, join_on;
