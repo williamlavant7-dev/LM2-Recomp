@@ -1807,6 +1807,7 @@ void backend_present_now(NvnTexture *t, uint64_t frame) {
     TexBackend *b = vk_tex(t, true);
     b->presented = true;
     vk_end_pass();
+    { extern void vk_glyphs_frame(void); vk_glyphs_frame(); }  // (button glyphs in a new style: drawn again)
     // the frame's work goes to the GPU now, in a submission of its own: it starts while we wait for the window's image.
     // Its GPU time is counted, and the window image's submission's from after its wait (exec.c gpu_timer_add)
     renderer_submit();

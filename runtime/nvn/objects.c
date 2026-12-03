@@ -466,6 +466,8 @@ static void pool_entries_forget(NvnTexture *t);
 // texture can take its address while a slot still names it.)
 void nvn_texture_destroy(NvnTexture *t) {
     pool_entries_forget(t);
+    extern void glyphs_forget(NvnTexture *t);  // (runtime/nvn/glyphs.c)
+    glyphs_forget(t);
     backend_texture_destroyed(t);
     free(t);
 }

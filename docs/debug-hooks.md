@@ -39,6 +39,10 @@ window at that frame to `build/window.png` and exits.
 | `LARECOMP_BIND_TEST` | `frame:pad\|key:<input>:<host>,...` | Start a rebind capture of `<input>` (a `bind_*` name such as `a`, `zl`) at that frame and press `<host>` 90 frames later (`esc` cancels, `wait` times out). `frame:reset:pad\|key` resets to defaults. |
 | `LARECOMP_KBD_AUTO` | text | Answer the game's keyboard dialog (name entry) with this text at once. |
 | `LARECOMP_PAD_TYPE` | `xbox`, `playstation` (or `ps`), other = Nintendo | Pretend the controller is of this family (button labels and confirm/back layout). |
+| `LARECOMP_PROMPTS` | `nintendo`, `xbox`, `playstation` | The game's button icons in this style, whatever the Button icons setting says (`runtime/nvn/glyphs.c`). |
+| `LARECOMP_PROMPTS_UNTIL` | frame | With `LARECOMP_PROMPTS`: only until this frame, then the setting (tests a change of style mid-game). |
+| `LARECOMP_NO_GLYPHS` | 1 | Leave the game's button icons as they are (no icon is looked for or redrawn). |
+| `LARECOMP_GLYPHS_DUMP` | 1 | Save each redrawn icon picture's first level, before and after, to `build/glyphs/` under the working folder. |
 | `LARECOMP_SAVE_DIR` | folder | Use this folder for save slots (`save_0/savedata0.bin` ...) instead of the normal save folder. Test runs should always set it to a scratch copy. |
 | `LARECOMP_SETTINGS` | file path | Use this settings file instead of `larecomp.ini`, so test runs never change the player's settings. |
 | `LARECOMP_DATA_ROOT` | folder | Use this folder as the data folder (game files copy, settings, saves, caches). |

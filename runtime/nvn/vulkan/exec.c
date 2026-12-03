@@ -24,6 +24,7 @@
 #include "../interp.h"
 #include "../hud_stats.h"
 #include "../output_scale.h"
+#include "../glyphs.h"
 #include "../pace.h"
 #include "../recolour.h"
 #include "../texpatch.h"
@@ -7796,6 +7797,15 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
             if (out_bpb == fi->bpb) memcpy(dr, sr, out_row);
             else for (uint32_t x = 0; x < wb; x++) { memcpy(dr + x * 4, sr + x * 3, 3); dr[x * 4 + 3] = 255; }
         }
+    if (nz == 1 && rg[0] == 0 && rg[1] == 0 && !array && t->format == 0x44 && out_bpb == fi->bpb) {
+        // (a whole BC3 level: maybe a button glyph, runtime/nvn/glyphs.c. Looked at in a copy of the game's own rows -
+        // the staging memory is write-combined: read back by the CPU, a 1024x1024 level took 2 s)
+        uint8_t *lin = malloc(out_row * hb);
+        for (uint32_t y = 0; y < hb; y++) memcpy(lin + y * out_row, (const uint8_t *)(uintptr_t)(src + (uint64_t)y * row), out_row);
+        if (glyphs_on_copy(t, level, lin, (uint32_t)rg[3], (uint32_t)rg[4], (uint32_t)out_row))
+            memcpy(s.ptr, lin, out_row * hb);
+        free(lin);
+    }
     // The region stays inside the image's level. On the Switch a texture's storage is padded to whole GOBs (64-byte
     // rows), so a region running past the texture's edge lands in that padding, unseen: DKCR's Unity copies a 32-texel
     // wide region into a 21x12 RGBA8 texture. Our image is the texture's exact size, and the same copy wrote past it:
@@ -7822,6 +7832,24 @@ static void copy_buffer_to_texture(uint64_t src, const TexRefRec *dst) {
                            .imageExtent = {cw, ch, cz}};
     rec_CmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
 }
+
+// A button glyph's level drawn again (runtime/nvn/glyphs.c glyphs_restyle): linear BC3 blocks into the whole level
+static void glyph_upload(NvnTexture *t, int level, const uint8_t *blocks, uint32_t w, uint32_t h) {
+    TexBackend *b = vk_tex(t, false);
+    if (!b || !b->image || level >= (int)b->levels || b->cpu_bc) return;
+    vk_end_pass();
+    uint32_t wb = (w + 3) / 4, hb = (h + 3) / 4;
+    VkCommandBuffer cb = vk_cmd();
+    vk_full_barrier(cb);
+    VkSpan s = vk_transient((uint64_t)wb * hb * 16, 16);
+    memcpy(s.ptr, blocks, (size_t)wb * hb * 16);
+    VkBufferImageCopy c = {.bufferOffset = s.off, .bufferRowLength = wb * 4, .bufferImageHeight = hb * 4,
+                           .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, 0, 1},
+                           .imageExtent = {w, h, 1}};
+    rec_CmdCopyBufferToImage(cb, s.buf, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    vk_full_barrier(cb);
+}
+void vk_glyphs_frame(void) { glyphs_restyle(glyph_upload); }
 
 static void copy_texture_to_buffer(const TexRefRec *src, uint64_t dst) {
     NvnTexture *t = (NvnTexture *)(uintptr_t)src->tex;
