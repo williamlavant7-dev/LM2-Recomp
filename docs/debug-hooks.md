@@ -159,6 +159,8 @@ Use it with `LARECOMP_INPUT` (to get into a save) and `LARECOMP_SAVE_DIR` (so th
 | `LARECOMP_TOUCH_SHOW_INPUT` | 0 / 1 | iPhone, iPad and Android: show scripted input (`LARECOMP_INPUT`) on the touch controls, the buttons lit and the stick moved. |
 | `LARECOMP_UPDATE_TAGS` | `tag,tag,...` | The update check sees these release tags instead of asking GitHub (no network). |
 | `LARECOMP_FONT` | font file | Use this file for the system fonts the game asks for (.ttf, .otf, .ttc, .bfttf). |
+| `LARECOMP_LDN_PORT` | port | Local Play: the first of the 8 UDP ports copies of the game use to find each other (default 41950). Every copy that should meet needs the same. |
+| `LARECOMP_LDN_PEERS` | `ip[:port],...` | Local Play: also look for games at these addresses (where broadcasts don't reach, e.g. across a VPN). |
 
 ## Logging and diagnostics
 
@@ -175,6 +177,7 @@ All of these write to the log (`lasrecomp.log` in the data folder, or the run's 
 | `LARECOMP_HANG_FINDPTR` | hex value | In the `[hang]` dump: where an 8-byte word equal to it lies, within 16 MB of it (what points to an object, e.g. a semaphore's owner). |
 | `LARECOMP_HANG_MEM` | `addr,len;...` (hex) | In the `[hang]` dump: those ranges of guest memory. |
 | `LARECOMP_LOG_FILES` | 1 | Log each game file read. |
+| `LARECOMP_LDN_LOG` | 1 | Local Play: log the game's datagrams (the first 400 each way) and its first socket polls. |
 | `LARECOMP_NO_MODS` | 1 | Leave out the RomFS mods in `mods/` (each `mods/<name>/romfs/` is laid over the game's files). |
 | `LARECOMP_LOG_LEVELREQ` | 1 | Log each level change request (level and spawn point). |
 | `LARECOMP_LOG_LINK` | frames | Log Link's position every N frames. |

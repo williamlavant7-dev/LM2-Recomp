@@ -11,7 +11,7 @@ application. The game's code is translated ahead of time into native code, built
 files, and runs with its graphics on Vulkan. No emulator.
 
 > [!NOTE]
-> **Status: beta, Windows only.** Story mode and ScareScraper (solo) are playable.
+> **Status: beta, Windows only.** Story mode and ScareScraper (solo and Local Play) are playable.
 
 ## Download and play (Windows)
 
@@ -28,7 +28,8 @@ attach `files\lm2recomp.log`.
 
 ## What works
 
-- Story mode and ScareScraper (solo), with saves, the HUD and the menus.
+- Story mode and ScareScraper, with saves, the HUD and the menus.
+- ScareScraper **Local Play** between PCs on the same network (see below).
 - **Frame rate** setting: 30, 60, 120, 144, 240 or 360 fps, at the game's normal speed (Settings > Video).
 - Resolution from 720p up to 8K, and Dynamic resolution.
 - Controllers through SDL 3 (DualSense, Xbox and more) and the keyboard, with Switch button positions.
@@ -39,8 +40,18 @@ attach `files\lm2recomp.log`.
 Known issues:
 - Some objects can pop in for a moment the first time a scene starts, while its shaders are prepared. It gets better
   the more you play: prepared shaders are kept in the `cache` folder.
-- ScareScraper online and local multiplayer don't work yet.
+- ScareScraper Online Play doesn't work (it needs Nintendo's servers).
 - Only Windows is tested. The macOS, Linux, Android and iOS code from LAS Recomp is still here, renamed but untested.
+
+## ScareScraper Local Play
+
+Play ScareScraper together on PCs on the same home network, each with LM2 Recomp (the same version).
+
+1. One player picks ScareScraper > Local Play > **Create ScareScraper**.
+2. The others pick Local Play and press **Refresh**: the game shows up in the list. Pick it to join.
+3. The first time, Windows may ask whether LM2 Recomp may use the network: allow it on private networks.
+
+It uses UDP ports 41950 to 41957. Playing alone is Local Play with nobody joining, as before.
 
 ## System requirements
 
