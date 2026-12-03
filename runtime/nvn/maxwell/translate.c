@@ -113,6 +113,7 @@ typedef struct {
     uint8_t reg_used[256];
     uint8_t pred_used[8];
     uint32_t in_attr_mask, out_attr_mask;
+    uint32_t clip_mask;  // vertex: user clip distances written (0x2C0 + 4*i)
     uint32_t vs_in_comp[32];
     bool uses_branches, uses_cc, uses_local, uses_vid, uses_iid, uses_frag_coord, uses_front_facing, uses_lane;
     bool uses_rscale;  // resolution-scale table (fragment/compute only)
@@ -383,9 +384,21 @@ static void attr_store(Ctx *c, int src, uint32_t addr) {
     } else if (addr == 0x6C) {
         c->info->writes_point_size = true;
         sp(&c->body, "    out.psize = as_type<float>(%s);\n", v);
+    } else if (addr >= 0x2C0 && addr < 0x2E0 && c->stage == STAGE_VERTEX) {
+        // ClipDistance0-7: the hardware clips where one is negative. Dropping them showed geometry from the wrong side
+        // of a mirror: Cold Case's ice reflection drew the trees in front of the camera as a black rectangle
+        int i = (addr - 0x2C0) >> 2;
+        c->clip_mask |= 1u << i;
+        sp(&c->body, "    out.clip[%d] = as_type<float>(%s);\n", i, v);
     } else {
         sp(&c->body, "    /* store attr %#x */\n", addr);
     }
+}
+
+static int clip_count(const Ctx *c) {  // (the clip distance array's size: up to the highest one written)
+    int n = 0;
+    for (int i = 0; i < 8; i++) if (c->clip_mask & (1u << i)) n = i + 1;
+    return n;
 }
 
 
@@ -2179,6 +2192,7 @@ static void glsl_rewrite(Ctx *c, Str *o, const char *src) {
             snprintf(mem, sizeof mem, "%.*s", (int)(me - m), m);
             if (!strcmp(mem, "pos")) sp(o, c->stage == STAGE_FRAGMENT ? "gl_FragCoord" : "gl_Position");
             else if (!strcmp(mem, "psize")) sp(o, "gl_PointSize");
+            else if (!strcmp(mem, "clip")) sp(o, "gl_ClipDistance");
             else sp(o, "%s", mem);  // a<i> (vertex input), v<i> (varying)
             p = me;
             continue;
@@ -2537,6 +2551,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         // compiler fuses or reorders the math feeding it (MSL gets this from preserveInvariance; without it foliage
         // drawn twice flickered black)
         sp(&s, "invariant gl_Position;\nprecise gl_Position;\n");
+        if (clip_count(c)) sp(&s, "out float gl_ClipDistance[%d];\n", clip_count(c));
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "layout(location = %d) out vec4 v%d;\n", i, i);
     } else if (stage == STAGE_FRAGMENT) {
@@ -2558,6 +2573,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     sp(&s, "void main() {\n");
     if (stage == STAGE_VERTEX) {
         sp(&s, "  gl_Position = vec4(0, 0, 0, 1);\n");
+        for (int i = 0; i < clip_count(c); i++) sp(&s, "  gl_ClipDistance[%d] = 0.0f;\n", i);
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "  v%d = vec4(0, 0, 0, 1);\n", i);
         if (info->writes_point_size) sp(&s, "  gl_PointSize = 0.0f;\n");
@@ -3542,6 +3558,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "  float4 v%d [[user(locn%d)]];\n", i, i);
         if (info->writes_point_size) sp(&s, "  float psize [[point_size]];\n");
+        if (clip_count(c)) sp(&s, "  float clip [[clip_distance]] [%d];\n", clip_count(c));
         sp(&s, "};\n");
     } else if (stage == STAGE_FRAGMENT) {
         sp(&s, "struct FIn {\n  float4 pos [[position]];\n");
@@ -3603,7 +3620,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         sp(&s, "vertex VOut main0(VIn in [[stage_in]], uint vid [[vertex_id]], uint iid [[instance_id]]%s%s) {\n",
            (maxwell_dbg_vs && blob == maxwell_dbg_vs) ? ", device float4 *dbgout [[buffer(29)]]" : "",
            args.buf ? args.buf : "");
-        sp(&s, "  VOut out = {};\n  out.pos = float4(0, 0, 0, 1);\n");
+        sp(&s, "  VOut out = {};\n  out.pos = float4(0, 0, 0, 1);\n");  // (clip distances: 0, from the = {})
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "  out.v%d = float4(0, 0, 0, 1);\n", i);
     } else if (stage == STAGE_FRAGMENT) {
