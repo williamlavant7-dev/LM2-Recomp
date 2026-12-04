@@ -2,7 +2,8 @@
 // SPIR-V at runtime with shaderc). ShaderKey.glsl selects the dialect; the MSL output does not depend on it.
 //
 // GLSL contract (what the Vulkan renderer binds):
-//  - `#version 460`, entry point `main`. Descriptor set: vertex 0, fragment 1, compute 0.
+//  - `#version 460`, entry point `main`. Descriptor set: vertex 0, fragment 1, geometry 2 (cbufs only: no heap,
+//    textures or rscale), compute 0.
 //  - hardware cbuf k -> binding k: `layout(std140, set=S, binding=k) uniform CB<k> { uvec4 cb<k>[N]; };`
 //    (anonymous block). N = max(cbuf_size[k] / 16, highest constant-index vec4 + 1), and at least 4096 when
 //    cbuf_dynamic has bit k (the renderer binds up to 64 KB). Register-indexed reads are clamped to N - 1.
@@ -45,6 +46,8 @@ typedef struct {
                             // after flip_y: keys without it hash as before - shader caches stay valid.)
     uint32_t vs_out_mask;   // fragment: varyings the vertex shader provides
     uint8_t glsl;           // emit Vulkan GLSL (see the contract above) instead of MSL
+    uint8_t gs_in;          // geometry stage: the draw's primitive (0 points, 1 lines, 2 lines adjacency, 3 triangles,
+                            // 4 triangles adjacency). (In the padding after glsl: other keys hash as before.)
 } ShaderKey;
 
 typedef struct {

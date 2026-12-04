@@ -1969,9 +1969,16 @@ typedef struct {
     ShaderKey vkey, fkey;
     VkShaderModule vs, fs;
     VkShaderModule fs_late;  // (lazy chunks) fs without early fragment tests, for alpha to coverage pipelines; or NULL
+    // A geometry stage (NVN stage 2; LM2's ghost vacuum tornado: lines the shader widens into strips) or gcode 0. Its
+    // key is the draw's vertex key with the position fixes and the input primitive; the vertex stage's has neither.
+    ShaderInfo *gi;
+    uint64_t gcode, gcmax;
+    uint32_t gcsize;
+    ShaderKey gkey;
+    VkShaderModule gs;
     VkBindingInfo binds[MAX_BIND];
     int nbinds;
-    VkDescriptorSetLayout set_layout[3];  // [2] (compute: [1]): the heap chunk set (gmem_chunk_layout)
+    VkDescriptorSetLayout set_layout[4];  // [2] (compute: [1]): the heap chunk set (gmem_chunk_layout); geometry: its own set
     VkPipelineLayout layout;
     bool vs_uses_vid;
     _Atomic int state;  // 0 building, 1 ready, 2 failed
@@ -1980,7 +1987,7 @@ typedef struct {
     ShaderFp fp[2];             // (stale-program detector, shader_prep.h; compute: [0]; touched by the replay only)
     struct PipeMemo *pmemo;     // (render thread) draw_'s pipeline key memo for this program
     bool reuse;                 // set reuse (stage_set): some uniform buffers are dynamic, sets are kept while their contents repeat
-    struct SetCache *scache[2]; // (render thread) stage_set's last set per set index
+    struct SetCache *scache[3]; // (render thread) stage_set's last set per set index
 } Prog;
 
 // ---- descriptor set reuse (graphics programs; port of vk-draw-cpu-2 d50bbce)
@@ -2025,6 +2032,7 @@ static void mark_dynamic(Prog *p) {
 static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, VkShaderStageFlags s1) {
     p->set_layout[0] = vk_set_layout(p->binds, p->nbinds, 0, s0);
     if (nsets > 1) p->set_layout[1] = vk_set_layout(p->binds, p->nbinds, 1, s1);
+    if (p->gs) p->set_layout[nsets++] = vk_set_layout(p->binds, p->nbinds, 2, VK_SHADER_STAGE_GEOMETRY_BIT);  // (no gmem then: translate_program_now)
     bool gm = gc_shift && ((p->vi && p->vi->uses_gmem) || (p->fi && p->fi->uses_gmem));
     if (gm) p->set_layout[nsets++] = gmem_chunk_layout();
     // (lazy chunks, vertex / fragment: the storage buffers' chunks as push constants, shader.h GMEM_DIRECT_MAX)
@@ -2096,11 +2104,15 @@ static void compile_program(void *arg) {
     size_t nv = 0, nf = 0;
     uint32_t *sv = vk_glsl_to_spirv(p->vi->msl, STAGE_VERTEX, "vs", &nv);
     uint32_t *sf = sv ? vk_glsl_to_spirv(p->fi->msl, STAGE_FRAGMENT, "fs", &nf) : NULL;
-    if (!sv || !sf) { free(sv); free(sf); atomic_store(&p->state, 2); build_end(bs); return; }
+    size_t ng = 0;
+    uint32_t *sg = sf && p->gi ? vk_glsl_to_spirv(p->gi->msl, STAGE_GEOMETRY, "gs", &ng) : NULL;
+    if (!sv || !sf || (p->gi && !sg)) { free(sv); free(sf); free(sg); atomic_store(&p->state, 2); build_end(bs); return; }
     p->nbinds = vk_reflect(sv, nv, p->binds, MAX_BIND);
     p->nbinds += vk_reflect(sf, nf, p->binds + p->nbinds, MAX_BIND - p->nbinds);
+    if (sg) p->nbinds += vk_reflect(sg, ng, p->binds + p->nbinds, MAX_BIND - p->nbinds);
     p->vs = vk_module(sv, nv);
     p->fs = vk_module(sf, nf);
+    if (sg) { p->gs = vk_module(sg, ng); free(sg); }
     if (spirv_strip_early_tests(sf, &nf)) p->fs_late = vk_module(sf, nf);
     free(sv);
     free(sf);
@@ -2108,7 +2120,7 @@ static void compile_program(void *arg) {
     p->layout = make_layout(p, 2, VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT);
     atomic_fetch_add(&stat_compiles, 1);
     if (!p->vs || !p->fs) LOG("[shader] vs/fs %llx %llx: shader module creation failed\n", (unsigned long long)p->code[0], (unsigned long long)p->code[1]);
-    atomic_store(&p->state, p->vs && p->fs ? 1 : 2);
+    atomic_store(&p->state, p->vs && p->fs && (!p->gi || p->gs) ? 1 : 2);
     build_end(bs);
     slow_build(t0, "modules vs/fs", p->code[0], p->code[1]);
 }
@@ -2138,8 +2150,12 @@ static bool translate_program_now(Prog *p) {
     uint32_t pc_words = g_vk.props.limits.maxPushConstantsSize / 4;
     maxwell_push_base = 0, maxwell_push_cap = pc_words < 64 ? pc_words : 64;
     p->vi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[0], p->cmax[0], STAGE_VERTEX, &p->vkey);
-    if (p->vi->msl) {
-        p->fkey.vs_out_mask = p->vi->out_mask;
+    if (p->vi->msl && p->gcode) {
+        maxwell_const_data = (const uint8_t *)(uintptr_t)(p->gcode + p->gcmax), maxwell_const_size = p->gcmax != 0x10000 ? p->gcsize : 0;
+        p->gi = maxwell_translate((const uint8_t *)(uintptr_t)p->gcode, p->gcmax, STAGE_GEOMETRY, &p->gkey);
+    }
+    if (p->vi->msl && (!p->gi || p->gi->msl)) {
+        p->fkey.vs_out_mask = p->gi ? p->gi->out_mask : p->vi->out_mask;
         maxwell_const_data = (const uint8_t *)(uintptr_t)(p->code[1] + p->cmax[1]), maxwell_const_size = p->cmax[1] != 0x10000 ? p->csize[1] : 0;
         maxwell_push_base = p->vi->npush * 4u;  // (the fragment shader's words after them)
         p->fi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[1], p->cmax[1], STAGE_FRAGMENT, &p->fkey);
@@ -2151,8 +2167,19 @@ static bool translate_program_now(Prog *p) {
         atomic_store(&p->state, 2);
         return false;
     }
+    if (p->gi && !p->gi->msl) {
+        LOG("[shader] GS translate failed: %s (code %llx)\n", p->gi->error, (unsigned long long)p->gcode);
+        atomic_store(&p->state, 2);
+        return false;
+    }
     if (!p->fi->msl) {
         LOG("[shader] FS translate failed: %s\n", p->fi->error);
+        atomic_store(&p->state, 2);
+        return false;
+    }
+    if (p->gi && (p->vi->uses_gmem || p->fi->uses_gmem)) {  // (the chunk set would be set 2, the geometry stage's)
+        LOG("[shader] vs/gs/fs %llx %llx %llx: heap access with a geometry stage, not supported\n", (unsigned long long)p->code[0],
+            (unsigned long long)p->gcode, (unsigned long long)p->code[1]);
         atomic_store(&p->state, 2);
         return false;
     }
@@ -2165,6 +2192,7 @@ static void translate_program(void *arg) {
     if (!translate_program_now(p)) return;
     save_glsl(p->vi->msl, p->code[0], "vs");
     save_glsl(p->fi->msl, p->code[1], "fs");
+    if (p->gi) save_glsl(p->gi->msl, p->gcode, "gs");
     run_job(compile_program, p);
 }
 
@@ -2239,10 +2267,11 @@ static bool key_memo_on(void) {
 
 static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey);
 static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
-    static struct { uint64_t code[2]; ShaderKey vkey; uint8_t rt[8]; uint32_t gen; Prog *prog; } m;
+    static struct { uint64_t code[3]; ShaderKey vkey; uint8_t rt[8]; uint32_t gen; Prog *prog; } m;
     bool on = key_memo_on();
     if (on && m.prog && m.gen == key_gen && (np->stage_mask & 3) == 3 && m.code[0] == np->stages[0].code_addr &&
-        m.code[1] == np->stages[1].code_addr && !memcmp(&m.vkey, vkey, sizeof *vkey) && !memcmp(m.rt, fkey->rt_kind, 8)) {
+        m.code[1] == np->stages[1].code_addr && m.code[2] == ((np->stage_mask & 4) ? np->stages[2].code_addr : 0) &&
+        !memcmp(&m.vkey, vkey, sizeof *vkey) && !memcmp(m.rt, fkey->rt_kind, 8)) {
         prof_prog_memo++;
         prog_fp_check(m.prog, np);  // (as a table hit)
         return m.prog;
@@ -2250,15 +2279,18 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     Prog *p = get_program_(np, vkey, fkey);
     if (on && p) {
         m.code[0] = np->stages[0].code_addr; m.code[1] = np->stages[1].code_addr;
+        m.code[2] = (np->stage_mask & 4) ? np->stages[2].code_addr : 0;
         m.vkey = *vkey; memcpy(m.rt, fkey->rt_kind, 8); m.gen = key_gen; m.prog = p;
     }
     return p;
 }
 
 static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
-    if (!(np->stage_mask & 1) || !(np->stage_mask & 2)) return NULL;
+    if (!(np->stage_mask & 1) || !(np->stage_mask & 2) || (np->stage_mask & 0x18)) return NULL;  // (no tessellation)
+    bool geo = np->stage_mask & 4;
+    if (geo && !g_vk.geometry) return NULL;
     uint64_t h = 0xcbf29ce484222325ull;
-    for (int i = 0; i < 2; i++) { uint64_t a = np->stages[i].code_addr; for (int k = 0; k < 8; k++) { h ^= (a >> (k * 8)) & 0xFF; h *= 0x100000001B3ull; } }
+    for (int i = 0; i < (geo ? 3 : 2); i++) { uint64_t a = np->stages[i].code_addr; for (int k = 0; k < 8; k++) { h ^= (a >> (k * 8)) & 0xFF; h *= 0x100000001B3ull; } }
     const uint8_t *vb = (const uint8_t *)vkey;
     for (size_t i = 0; i < sizeof *vkey; i++) { h ^= vb[i]; h *= 0x100000001B3ull; }
     for (int i = 0; i < 8; i++) { h ^= fkey->rt_kind[i]; h *= 0x100000001B3ull; }
@@ -2269,7 +2301,7 @@ static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
         prog_fp_check(prog_tab[slot].prog, np);
         return prog_tab[slot].prog;
     }
-    {   // prepared before the game (the same code and keys)
+    if (!geo) {   // prepared before the game (the same code and keys; none has a geometry stage)
         uint64_t vh = shader_stage_hash(&np->stages[0]), fh = shader_stage_hash(&np->stages[1]);
         uint64_t ck = prog_content_key(vh, fh, vkey, fkey);
         Prog *pp = vh && fh && prep_progs_n ? PREP_GET(prep_progs, ck) : NULL;
@@ -2292,6 +2324,14 @@ static Prog *get_program_(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     }
     p->vkey = *vkey;
     p->fkey = *fkey;
+    if (geo) {  // (the position fixes are the last pre-rasterization stage's; draw_ put the primitive in vkey->gs_in)
+        p->gcode = np->stages[2].code_addr;
+        p->gcmax = np->stages[2].const_offset ? np->stages[2].const_offset : 0x10000;
+        p->gcsize = np->stages[2].const_size;
+        p->gkey = *vkey;
+        p->vkey.flip_x = p->vkey.flip_y = p->vkey.depth_minus_one = 0;
+        p->vkey.gs_in = 0;
+    }
     run_translate(translate_program, p);
     return p;
 }
@@ -2601,7 +2641,7 @@ static void pipe_key_fill(PipeKey *k, Prog *pr, const PipeIn *in, const VkFormat
 
 // A pipeline's create info from its key (the structures point into each other and into the key: filled in place)
 typedef struct {
-    VkPipelineShaderStageCreateInfo stages[2];
+    VkPipelineShaderStageCreateInfo stages[3];  // ([2]: the geometry stage, if any)
     VkVertexInputAttributeDescription va[32];
     VkVertexInputBindingDescription vb[17];
     VkVertexInputBindingDivisorDescriptionEXT vd[17];
@@ -2679,7 +2719,10 @@ static void pipe_ci_fill(PipeCI *c, const PipeKey *k) {
     c->ri = (VkPipelineRenderingCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = k->ncolor,
                                             .pColorAttachmentFormats = k->color, .depthAttachmentFormat = k->depth,
                                             .stencilAttachmentFormat = k->stencil};
-    c->pi = (VkGraphicsPipelineCreateInfo){.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &c->ri, .stageCount = 2,
+    if (k->prog->gs)
+        c->stages[2] = (VkPipelineShaderStageCreateInfo){.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_GEOMETRY_BIT, .module = k->prog->gs, .pName = "main"};
+    c->pi = (VkGraphicsPipelineCreateInfo){.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &c->ri, .stageCount = k->prog->gs ? 3 : 2,
                                            .pStages = c->stages, .pVertexInputState = g_vk.vids ? NULL : &c->vi,
                                            .pInputAssemblyState = &c->ia, .pViewportState = &c->vs, .pRasterizationState = &c->rs,
                                            .pMultisampleState = &c->ms, .pDepthStencilState = &c->ds, .pColorBlendState = &c->cb,
@@ -7032,6 +7075,10 @@ static void draw_(CmdRec *r, bool indexed) {
     vkey.depth_minus_one = nvn_depth_mode() == 0;
     for (int i = 0; i < st.nattrib; i++) vkey.attr_kind[i] = (uint8_t)attr_kind(st.attrib[i] & 0xFF);
     for (int i = 0; i < st.rt.ncolor; i++) if (st.rt.color[i]) fkey.rt_kind[i] = (uint8_t)rt_kind(st.rt.color[i]->format);
+    if (st.program->stage_mask & 4) {  // (a geometry stage: its input primitive, from the draw mode's class)
+        uint8_t cls = shader_topo_class((uint32_t)r->x[0]);
+        vkey.gs_in = cls == 0 ? 0 : cls == 1 ? 1 : 3;
+    }
     Prog *pr = get_program(st.program, &vkey, &fkey);
     if (pr && atomic_load(&pr->state) == 0) build_wait(&pr->state);
     if (!pr || atomic_load(&pr->state) != 1) { SKIP(!pr ? SK_NO_STAGES : atomic_load(&pr->state) == 2 ? SK_PROG_FAILED : SK_PROG_BUILDING); return; }
@@ -7182,7 +7229,7 @@ static void draw_(CmdRec *r, bool indexed) {
         while (pipe_tab[pslot].key && pipe_tab[pslot].key != ph) pslot = (pslot + 1) & (PIPE_TAB - 1);
         pp = pipe_tab[pslot].pipe;
         if (!pp) {
-            if (shader_rec_recording()) {
+            if (shader_rec_recording() && !pr->gs) {  // (the variant list has no geometry stage: such a program is never prepared)
                 ShaderRec rec;
                 rec_from_state(&rec, vkey.flip_x, mode);
                 shader_rec_note(&rec);
@@ -7512,8 +7559,9 @@ static void draw_(CmdRec *r, bool indexed) {
     uint64_t prof_t1_ = prof ? SDL_GetTicksNS() : 0;
     VkDescriptorSet fset = stage_set(pr, pr->set_layout[1], 1, 1, pr->fi, rs0, tint, 0, 0, 0, fii, dyn, &ndyn);
     if (prof) prof_sets += SDL_GetTicksNS() - prof_t1_;
-    VkDescriptorSet sets[2] = {vset, fset};
-    rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 0, 2, sets, ndyn, ndyn ? dyn : NULL);
+    VkDescriptorSet sets[3] = {vset, fset, VK_NULL_HANDLE};
+    if (pr->gs) sets[2] = stage_set(pr, pr->set_layout[2], 2, 2, pr->gi, NULL, NULL, 0, 0, 0, NULL, dyn, &ndyn);  // (no reuse: set 2)
+    rec_CmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 0, pr->gs ? 3 : 2, sets, ndyn, ndyn ? dyn : NULL);
     for (int sg = 0; sg < 2; sg++) {  // (LARECOMP_VK_PUSH_CB) the promoted words, from the bound ranges as the draw sees them now
         const ShaderInfo *si = sg ? pr->fi : pr->vi;
         if (!si->npush) continue;

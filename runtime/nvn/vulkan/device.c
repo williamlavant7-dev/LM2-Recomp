@@ -892,6 +892,8 @@ static void create_device(void) {
     b->independentBlend = h->independentBlend;
     b->dualSrcBlend = h->dualSrcBlend;
     b->fillModeNonSolid = h->fillModeNonSolid;
+    b->geometryShader = h->geometryShader;  // (programs with a geometry stage: refused without it, exec.c get_program_)
+    g_vk.geometry = h->geometryShader;
     b->samplerAnisotropy = h->samplerAnisotropy;
     b->textureCompressionBC = h->textureCompressionBC;
 #if PLAT_TOUCH

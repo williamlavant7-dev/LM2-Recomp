@@ -147,7 +147,22 @@ typedef struct {
     int nbrx;
     bool uses_brx_t;       // the structured program's brx_t<k> (a BRX's computed target), k < brx_vars
     int brx_vars;
+    // (GLSL) geometry stage, from its SPH: output topology (1 points, 6 line strip, 7 triangle strip), most vertices
+    // emitted, invocations per input primitive; gs_vtx: the input vertex of the ALD being translated
+    int gs_topo, gs_max_out, gs_invocations;
+    const char *gs_vtx;
 } Ctx;
+
+// The geometry stage reads its inputs through vertex "handles" (ISBERD of a value from SR_INVOCATION_INFO) and writes
+// its outputs to the vertex an OUT instruction emits. Here a handle is the input vertex's index and the outputs are the
+// current vertex's (SR_INVOCATION_INFO reads 0). (LM2: the Poltergust's suction funnel, a line per segment expanded
+// into triangle strips from constant data - its geometry shader reads the first vertex only; issue #7.)
+static int gs_in_vertices(const Ctx *c) {
+    static const int n[] = {1, 2, 4, 3, 6};  // points, lines, lines adjacency, triangles, triangles adjacency
+    int p = c->key ? c->key->gs_in : 0;
+    return p < 5 ? n[p] : 1;
+}
+static bool vtx_like(const Ctx *c) { return c->stage == STAGE_VERTEX || c->stage == STAGE_GEOMETRY; }
 typedef struct BrxTab BrxTab;
 
 static uint64_t bits(uint64_t w, int lo, int n) { return (w >> lo) & ((n == 64) ? ~0ull : ((1ull << n) - 1)); }
@@ -360,6 +375,18 @@ static void attr_load(Ctx *c, int dst, uint32_t addr, const char *idx) {
         } else if (addr == 0x3FC) { c->uses_front_facing = true; strcpy(e, "(front_facing ? 0xFFFFFFFFu : 0u)"); }
         else if (addr == 0x2E0 || addr == 0x2E4) { sprintf(e, "as_type<uint>(point_coord[%d])", (addr >> 2) & 1); }
         else { sprintf(e, "0u /* attr %#x */", addr); }
+    } else if (c->stage == STAGE_GEOMETRY && c->glsl) {  // (the vertex: gs_vtx, an input vertex index)
+        char vx[96];
+        snprintf(vx, sizeof vx, "min(%s, %du)", c->gs_vtx ? c->gs_vtx : "0u", gs_in_vertices(c) - 1);
+        if (addr >= 0x70 && addr < 0x80) {
+            sprintf(e, "floatBitsToUint(gl_in[%s].gl_Position[%d])", vx, (addr >> 2) & 3);
+        } else if (addr >= 0x80 && addr < 0x280) {
+            int a = (addr - 0x80) >> 4;
+            c->in_attr_mask |= 1u << a;
+            sprintf(e, "floatBitsToUint(vi%d[%s][%d])", a, vx, (addr >> 2) & 3);
+        } else if (addr == 0x6C) {
+            strcpy(e, "0u");
+        } else { sprintf(e, "0u /* attr %#x */", addr); }
     } else {
         sprintf(e, "0u /* attr %#x */", addr);
     }
@@ -369,7 +396,7 @@ static void attr_load(Ctx *c, int dst, uint32_t addr, const char *idx) {
 static void attr_store(Ctx *c, int src, uint32_t addr) {
     char b[16];
     const char *v = reg(c, src, b);
-    if (c->glsl && c->stage != STAGE_VERTEX) {  // no vertex outputs in this stage (MSL: undeclared `out`)
+    if (c->glsl && !vtx_like(c)) {  // no vertex outputs in this stage (MSL: undeclared `out`)
         if (addr >= 0x80 && addr < 0x280) c->out_attr_mask |= 1u << ((addr - 0x80) >> 4);
         if (addr == 0x6C) c->info->writes_point_size = true;
         sp(&c->body, "    /* store attr %#x */\n", addr);
@@ -1298,7 +1325,26 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         uint32_t addr = (uint32_t)bits(w, 20, 10);
         int ia = (int)bits(w, 8, 8);
         if (ia != RZ) { fail(c, "indexed ld a[]"); }
+        int vr = (int)bits(w, 39, 8);  // (geometry: the input vertex's handle)
+        char vb[16];
+        if (c->stage == STAGE_GEOMETRY && vr != RZ) {  // (read before the loads overwrite it: ALD R3, a[0x80], R3)
+            sp(&c->body, "    { uint gs_v = %s;\n", reg(c, vr, vb));
+            c->gs_vtx = "gs_v";
+        }
         for (int i = 0; i < n; i++) attr_load(c, d + i, addr + 4 * i, NULL);
+        if (c->gs_vtx) { sp(&c->body, "    }\n"); c->gs_vtx = NULL; }
+    } else if (OPM(0xefd0000000000000ull, 0xfff8000000000000ull)) {  // ISBERD: a vertex handle (see gs_in_vertices)
+        if (c->stage != STAGE_GEOMETRY) { fail(c, "ISBERD outside a geometry shader"); }
+        char ab[16];
+        set_reg(c, d, reg(c, a, ab));
+    } else if (OPM(0xfbe0000000000000ull, 0xfff8000000000000ull) || OPM(0xf6e0000000000000ull, 0xfff8000000000000ull) ||
+               OPM(0xebe0000000000000ull, 0xfff8000000000000ull)) {  // OUT: emit / cut a geometry shader's vertex
+        if (c->stage != STAGE_GEOMETRY || !c->glsl) { fail(c, "OUT outside a GLSL geometry shader"); }
+        int kind = (int)bits(w, 39, 2);  // 1 emit, 2 cut, 3 both
+        if (kind & 1) sp(&c->body, "    GS_EMIT();\n");
+        if (kind & 2) sp(&c->body, "    EndPrimitive();\n");
+        char ab[16];
+        if (d != RZ) set_reg(c, d, reg(c, a, ab));  // (the next vertex's handle: unused here)
     } else if (OPM(0xeff0000000000000ull, 0xfff8000000000000ull)) {  // ST attribute
         int n = 1 + (int)bits(w, 47, 2);
         uint32_t addr = (uint32_t)bits(w, 20, 10);
@@ -1948,6 +1994,18 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         }
         sp(&c->body, "    }\n");
     } else if (emit_half(c, w)) {
+    } else if (c->stage == STAGE_GEOMETRY &&
+               (OPM(0x5f00000000000000ull, 0xff00000000000000ull) || OPM(0x50f0000000000000ull, 0xfff8000000000000ull))) {
+        // VMAD / VSETP: the geometry prologue picks the input vertex's handle from SR_INVOCATION_INFO (S2R: 0 here,
+        // the first invocation). Only that use is known: VMAD of it gives c (vertex 0), VSETP's "other vertex" test is
+        // false. Anything else in a geometry shader would need the full video-instruction decode.
+        if (OPM(0x50f0000000000000ull, 0xfff8000000000000ull)) {
+            int p = (int)bits(w, 3, 3), q = (int)bits(w, 0, 3);
+            if (p != PT) { c->pred_used[p] = 1; sp(&c->body, "    p%d = false;\n", p); }
+            if (q != PT) { c->pred_used[q] = 1; sp(&c->body, "    p%d = false;\n", q); }
+        } else {
+            set_reg(c, d, R((int)bits(w, 39, 8)));
+        }
     } else if (OPM(0x50f8000000000000ull, 0xfff8000000000000ull)) {  // FSWZADD
         // per quad lane (laneid & 3), 2 bits of the swizzle pick: a+b, b-a, a-b, b
         uint32_t swz = (uint32_t)bits(w, 28, 8);
@@ -2190,7 +2248,8 @@ static void glsl_rewrite(Ctx *c, Str *o, const char *src) {
             while (id_char(*me)) me++;
             char mem[32];
             snprintf(mem, sizeof mem, "%.*s", (int)(me - m), m);
-            if (!strcmp(mem, "pos")) sp(o, c->stage == STAGE_FRAGMENT ? "gl_FragCoord" : "gl_Position");
+            if (c->stage == STAGE_GEOMETRY) sp(o, "go_%s", mem);  // (kept in locals, copied out per vertex: GS_EMIT)
+            else if (!strcmp(mem, "pos")) sp(o, c->stage == STAGE_FRAGMENT ? "gl_FragCoord" : "gl_Position");
             else if (!strcmp(mem, "psize")) sp(o, "gl_PointSize");
             else if (!strcmp(mem, "clip")) sp(o, "gl_ClipDistance");
             else sp(o, "%s", mem);  // a<i> (vertex input), v<i> (varying)
@@ -2385,7 +2444,12 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     for (int i = 0; i < info->ntex; i++)
         if (info->tex[i].shadow && info->tex[i].type == TEXTYPE_3D) fail(c, "3d shadow texture");
     if (c->fail) { free(body.buf); free(c->body.buf); free(c); return info; }
-    int set = stage == STAGE_FRAGMENT ? 1 : 0;
+    // (geometry: set 2, its own resources. The chunk set (GMEM_CHUNK_SET) is 2 as well and the runtime binds no
+    //  textures or render scale for it: the game's geometry shaders use none of them, refused until one does)
+    if (stage == STAGE_GEOMETRY && (info->uses_gmem || info->uses_gmem_map || info->ntex || c->uses_rscale))
+        fail(c, "geometry shader with gmem / textures");
+    if (c->fail) { free(body.buf); free(c->body.buf); free(c); return info; }
+    int set = stage == STAGE_FRAGMENT ? 1 : stage == STAGE_GEOMETRY ? 2 : 0;
     Str s = {0};
     sp(&s, "#version 460\n");  // (the prelude's first line; an extension directive has to follow it)
     if (info->uses_gmem && maxwell_gmem_chunk_shift && maxwell_gmem_lazy) sp(&s, "#extension GL_EXT_buffer_reference : require\n");
@@ -2567,6 +2631,26 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         }
         if (c->omap_depth) info->writes_depth = true;
         if (glsl_early_tests(c)) sp(&s, "layout(early_fragment_tests) in;\n");
+    } else if (stage == STAGE_GEOMETRY) {
+        static const char *const prim_in[] = {"points", "lines", "lines_adjacency", "triangles", "triangles_adjacency"};
+        const char *prim_out = c->gs_topo == 1 ? "points" : c->gs_topo == 6 ? "line_strip" : "triangle_strip";
+        sp(&s, "layout(%s) in;\nlayout(invocations = %d) in;\nlayout(%s, max_vertices = %d) out;\n",
+           prim_in[key && key->gs_in <= 4 ? key->gs_in : 0], c->gs_invocations, prim_out, c->gs_max_out);
+        for (int i = 0; i < 32; i++)
+            if (c->in_attr_mask & (1u << i)) sp(&s, "layout(location = %d) in vec4 vi%d[];\n", i, i);
+        for (int i = 0; i < 32; i++)
+            if (c->out_attr_mask & (1u << i)) sp(&s, "layout(location = %d) out vec4 v%d;\n", i, i);
+        // An emitted vertex takes the outputs as they are now; after EmitVertex GLSL leaves them undefined, while the
+        // Maxwell attribute buffer keeps them - so they live in locals (go_*, glsl_rewrite) copied out each time. The
+        // vertex stage's fixes to the position (ShaderKey flips / depth) move here: the last stage before rasterizing.
+        sp(&s, "#define GS_EMIT() { gl_Position = go_pos;");
+        if (key && key->flip_y) sp(&s, " gl_Position.y = -gl_Position.y;");
+        if (key && key->flip_x) sp(&s, " gl_Position.x = -gl_Position.x;");
+        if (key && key->depth_minus_one) sp(&s, " gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5f;");
+        if (info->writes_point_size && c->gs_topo == 1) sp(&s, " gl_PointSize = go_psize;");
+        for (int i = 0; i < 32; i++)
+            if (c->out_attr_mask & (1u << i)) sp(&s, " v%d = go_v%d;", i, i);
+        sp(&s, " EmitVertex(); }\n");
     } else {
         sp(&s, "layout(local_size_x_id = 0, local_size_y_id = 1, local_size_z_id = 2) in;\n");
     }
@@ -2577,6 +2661,10 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "  v%d = vec4(0, 0, 0, 1);\n", i);
         if (info->writes_point_size) sp(&s, "  gl_PointSize = 0.0f;\n");
+    } else if (stage == STAGE_GEOMETRY) {
+        sp(&s, "  vec4 go_pos = vec4(0, 0, 0, 1); float go_psize = 0.0f;\n");
+        for (int i = 0; i < 32; i++)
+            if (c->out_attr_mask & (1u << i)) sp(&s, "  vec4 go_v%d = vec4(0, 0, 0, 1);\n", i);
     }
     for (int i = 0; i < 256; i++)
         if (c->reg_used[i]) sp(&s, "  uint r%d = 0u;\n", i);
@@ -3393,6 +3481,12 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     // compute programs have no SPH. LAS's start at the blob; DKCR's (a newer NVN) start with a 0x100-byte header
     // whose first word is 0x12345679 (the rest zero), then the code.
     if (stage == STAGE_COMPUTE) code = *(const uint32_t *)blob == 0x12345679 && max_size > 0x100 ? blob + 0x100 : blob;
+    if (stage == STAGE_GEOMETRY) {  // SPH: invocations (word 2 bits 24-31), output topology (word 3 bits 24-27), max vertices (word 4)
+        const uint32_t *w = (const uint32_t *)sph;
+        c->gs_invocations = (int)(w[2] >> 24) ? (int)(w[2] >> 24) : 1;
+        c->gs_topo = (int)((w[3] >> 24) & 0xf);
+        c->gs_max_out = (int)(w[4] & 0xfff) ? (int)(w[4] & 0xfff) : 1;
+    }
     if (stage == STAGE_FRAGMENT) {
         c->omap_target = *(const uint32_t *)(sph + 0x48);
         c->omap_depth = (*(const uint32_t *)(sph + 0x4C) >> 1) & 1;
