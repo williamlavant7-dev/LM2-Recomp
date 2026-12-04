@@ -1563,9 +1563,19 @@ static int content_extent(int e, bool scalable, float sc, float al) {
 }
 
 static bool heap_whole_userptr(void);
+// (debug) Is the frame being translated one to dump (LARECOMP_DEBUG_FRAME / F9: device.c vk_debug_frame_at)? Asked as
+// each pass starts, by the frame whose work it is; each dump's passes are numbered from 0.
+static void debug_frame_sync(void) {
+    extern bool vk_debug_frame_at(uint64_t frame);
+    extern uint64_t renderer_exec_frame(void);
+    bool on = vk_debug_frame_at(renderer_exec_frame());
+    if (on && !g_debug_frame) debug_pass_no = 0;
+    g_debug_frame = on;
+}
 static void begin_pass(void) {
     if (in_pass && !st.rt_dirty) return;
     vk_end_pass();
+    debug_frame_sync();
     if (dl_on == 2) renderer_flush();  // (LARECOMP_VK_DEVLOST_TRACE=2: each pass its own submission)
     else {
         // Submit the frame in chunks (as Metal, renderer.m begin_pass): the game puts a whole frame in one command
@@ -7047,11 +7057,17 @@ static void draw(CmdRec *r, bool indexed) {
     if (hud_bars && hud_bars_clear()) hud_bars = false;
     wx_composite = wx_mirror = pause_backdrop = false;
     draw_(r, indexed);
-    {   // (debug) LARECOMP_DEBUG_DRAWS=<pass no>: in the debug frame, the target after each draw of that pass (draw_NNN.png)
+    {   // (debug) LARECOMP_DEBUG_DRAWS=<pass no>: in the debug frame, the target after each draw of that pass (draw_NNN.png);
+        // =scene: of the scene's passes (two or more colour targets: LM2 HD's lighting buffers), whatever their number - a
+        // shadow map or a small target before them moves the scene's number from room to room
         static int want = -2;
-        if (want == -2) want = getenv("LARECOMP_DEBUG_DRAWS") ? atoi(getenv("LARECOMP_DEBUG_DRAWS")) : -1;
+        if (want == -2) {
+            const char *e = getenv("LARECOMP_DEBUG_DRAWS");
+            want = !e ? -1 : !strcmp(e, "scene") ? -3 : atoi(e);
+        }
         static int k;
-        if (g_debug_frame && want >= 0 && debug_pass_no == want && in_pass && st.rt.ncolor && st.rt.color[0]) {
+        if (g_debug_frame && (want == -3 ? st.rt.ncolor >= 2 : want >= 0 && debug_pass_no == want) && in_pass && st.rt.ncolor &&
+            st.rt.color[0]) {
             char path[64];
             snprintf(path, sizeof path, "build/draw_%03d.png", k++);
             rec_CmdEndRendering(vk_cmd());

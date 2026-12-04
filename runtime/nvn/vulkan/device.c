@@ -1549,7 +1549,8 @@ void vk_save_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h) 
 // ================================================================== game presentation (metal.m backend_present)
 // Draws the game's image into the window with the widescreen crop, then the overlay menu.
 extern void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, float vw, float vh, const float pv[8]);
-extern bool g_debug_frame;  // (exec.c; set in present_hooks, read in the render thread's present)
+extern bool g_debug_frame;  // (exec.c; set in begin_pass from vk_debug_frame_at, read in the render thread's present)
+static long debug_from, debug_count;  // (present_hooks: the frames LARECOMP_DEBUG_FRAME / F9 dump)
 void renderer_submit(void);
 void renderer_set_scale(float sx, float sy);
 uint64_t renderer_present_count(void);
@@ -2028,7 +2029,14 @@ static void present_hooks(void) {
     // LARECOMP_DEBUG_FRAMES=<n> (with LARECOMP_DEBUG_FRAME / F9): dump n consecutive frames (build/pass_<frame>_NNN.png)
     static long debug_n = -1;
     if (debug_n < 0) { const char *e = getenv("LARECOMP_DEBUG_FRAMES"); debug_n = e && atol(e) > 1 ? atol(e) : 1; }
-    g_debug_frame = debug_at && total_frames >= (uint64_t)debug_at && total_frames < (uint64_t)debug_at + (uint64_t)debug_n;
+    // (the frames to dump; exec.c begin_pass sets g_debug_frame from the frame being translated - with the render thread
+    // on, that is a frame behind this one, and a flag set here caught the previous frame's last passes instead)
+    __atomic_store_n(&debug_from, debug_at, __ATOMIC_RELEASE);
+    __atomic_store_n(&debug_count, debug_n, __ATOMIC_RELEASE);
+}
+bool vk_debug_frame_at(uint64_t frame) {
+    long from = __atomic_load_n(&debug_from, __ATOMIC_ACQUIRE), n = __atomic_load_n(&debug_count, __ATOMIC_ACQUIRE);
+    return from > 0 && frame >= (uint64_t)from && frame < (uint64_t)from + (uint64_t)n;
 }
 
 void backend_present(NvnTexture *t) {
