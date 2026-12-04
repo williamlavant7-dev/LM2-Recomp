@@ -11,6 +11,7 @@ extern "C" {
 #endif
 
 bool recorder_start(void);   // false: already recording, or the file / an encoder couldn't be set up (logged)
+bool recorder_start_to(const char *path);  // into that file (picked in the menu): MP4 or MKV by its name
 void recorder_stop(void);    // finishes the file (waits for the encoder to write what it has)
 void recorder_toggle(void);
 bool recorder_active(void);

@@ -45,6 +45,10 @@ static _Atomic bool g_on, g_stop, g_starting;  // (starting: the encoder thread 
 static Slot g_slots[NSLOTS];
 static _Atomic uint32_t g_slot_next;  // (the producer's next slot, in order)
 static char g_last_file[512], g_encoder_name[64];
+static char g_pick_path[1200];  // (recorder_start_to: the file the player picked; "" the folder and name settings)
+// Time the game waited for the encoder (recorder_video_frame): left out of the video and its sound, so a slow encoder
+// slows the game down rather than the video skipping frames - as an emulator's video dump does.
+static _Atomic uint64_t g_stall_ns;
 
 static pthread_mutex_t g_audio_lock = PTHREAD_MUTEX_INITIALIZER;
 static SDL_AudioStream *g_audio_in[AUDIO_SOURCES];
@@ -62,6 +66,7 @@ static int fps;
 static uint64_t t0;
 static _Atomic uint64_t g_started_ns;  // (the status row's time)
 static int64_t last_pts, audio_done;
+static int64_t dropped;  // (samples of sound left out: played while the game waited for the encoder)
 
 bool recorder_active(void) { return atomic_load(&g_on) || atomic_load(&g_starting); }
 const char *recorder_last_file(void) { return g_last_file; }
@@ -82,8 +87,14 @@ void recorder_video_frame(const uint8_t *px, uint32_t w, uint32_t h, uint32_t st
     if (!atomic_load(&g_on) || atomic_load(&g_stop) || !w || !h) return;
     uint32_t i = atomic_load(&g_slot_next) % NSLOTS;
     Slot *s = &g_slots[i];
-    // (the encoder behind: wait for it rather than leave the frame out - up to 100 ms, then the frame is left out)
-    for (int tries = 0; atomic_load(&s->state) != 0 && tries < 100; tries++) SDL_DelayNS(1000000);
+    // (the encoder behind: the game waits for it - no frame is ever left out - and the wait is taken out of the
+    // video's clock; the frame's time is less the waits before it)
+    uint64_t stalled = atomic_load(&g_stall_ns);
+    if (atomic_load(&s->state) != 0) {
+        uint64_t w0 = plat_now_ns();
+        while (atomic_load(&s->state) != 0 && !atomic_load(&g_stop)) SDL_DelayNS(500000);
+        atomic_fetch_add(&g_stall_ns, plat_now_ns() - w0);
+    }
     int free_ = 0;
     if (!atomic_compare_exchange_strong(&s->state, &free_, 1)) return;
     size_t need = (size_t)w * h * 4;
@@ -93,7 +104,7 @@ void recorder_video_frame(const uint8_t *px, uint32_t w, uint32_t h, uint32_t st
         if (!s->px) { atomic_store(&s->state, 0); return; }
     }
     for (uint32_t y = 0; y < h; y++) memcpy(s->px + (size_t)y * w * 4, px + (size_t)y * stride, (size_t)w * 4);
-    s->w = w, s->h = h, s->stride = w * 4, s->bgr = bgr, s->t_ns = t_ns;
+    s->w = w, s->h = h, s->stride = w * 4, s->bgr = bgr, s->t_ns = t_ns - stalled;
     atomic_store(&s->state, 2);
     atomic_fetch_add(&g_slot_next, 1);
 }
@@ -124,9 +135,9 @@ static void write_packets(AVCodecContext *ctx, AVStream *st) {
     }
 }
 
-// Frame by frame: each frame is the one after the last (a constant frame rate, no frame left out). Only a real hitch -
-// the frame shown more than a frame late by the clock - skips numbers, so the video holds the frame as the game did
-// and the sound stays in step.
+// Frame by frame: each frame is the one after the last (a constant frame rate, no frame left out). Only the game's own
+// hitch - the frame shown more than a frame late by the clock, less the encoder's waits - skips numbers, so the video
+// holds the frame as the game did and the sound stays in step.
 static void encode_slot(Slot *s) {
     double at = (double)(int64_t)(s->t_ns - t0) * fps / 1e9;
     int64_t pts = last_pts + 1;
@@ -166,12 +177,28 @@ static void encode_slot(Slot *s) {
     atomic_store(&s->state, 0);
 }
 
-// Sound due by the clock (or, at the end, everything the sources still hold): 1024-sample AAC frames
+// Sound due by the video so far (or, at the end, everything the sources still hold): 1024-sample AAC frames
 static void encode_audio(bool all) {
     if (!actx) return;
     // (signed: within the first 100 ms nothing is due - unsigned, it wrapped to hours of silence and never returned)
-    int64_t due = (int64_t)(((double)(int64_t)(plat_now_ns() - t0) - (double)AUDIO_LAG_NS) * AUDIO_RATE / 1e9);
+    // Sound goes with the video's own time (its frames so far), not the clock: while the game waited for the encoder
+    // its sound went on in part (a 4K x264 test: 29 s of waits, 16 s more sound than picture). What a source holds past
+    // the picture and a little slack is that sound - dropped, so what follows stays in step with the picture.
+    int64_t shown = (int64_t)((double)(last_pts + 1) * AUDIO_RATE / fps);
+    int64_t due = shown - (int64_t)(AUDIO_LAG_NS * AUDIO_RATE / 1000000000ull);
     float mix[1024 * 2], part[1024 * 2];
+    if (!all) {
+        int64_t room = shown + AUDIO_RATE * 3 / 10 - audio_done;  // (0.3 s: the slots the encoder hasn't taken yet)
+        pthread_mutex_lock(&g_audio_lock);
+        for (int s = 0; s < AUDIO_SOURCES; s++)
+            for (int64_t extra; g_audio_in[s] &&
+                                (extra = SDL_GetAudioStreamAvailable(g_audio_in[s]) / (2 * (int)sizeof(float)) - room) > 0;) {
+                int got = SDL_GetAudioStreamData(g_audio_in[s], part, (int)(extra < 1024 ? extra : 1024) * 2 * (int)sizeof(float));
+                if (got <= 0) break;
+                if (s == 0 || !g_audio_in[0]) dropped += got / (2 * (int)sizeof(float));
+            }
+        pthread_mutex_unlock(&g_audio_lock);
+    }
     for (;;) {
         int n = actx->frame_size;
         if (!all && audio_done + n > due) break;
@@ -211,6 +238,8 @@ static void *encoder_main(void *arg) {
         return NULL;
     }
     t0 = plat_now_ns();
+    atomic_store(&g_stall_ns, 0);
+    dropped = 0;
     last_pts = -1, audio_done = 0;
     pthread_mutex_lock(&g_audio_lock);
     g_audio_on = actx != NULL;
@@ -238,7 +267,9 @@ static void *encoder_main(void *arg) {
     if (actx) { avcodec_send_frame(actx, NULL); write_packets(actx, ast); }
     av_write_trailer(oc);
     avio_closep(&oc->pb);
-    LOG("[rec] saved %s (%lld video frames)\n", g_last_file, (long long)last_pts + 1);
+    LOG("[rec] saved %s (%lld video frames, %.1f s of sound; the game waited %.1f s for the encoder, %.1f s of sound "
+        "left out)\n", g_last_file, (long long)last_pts + 1, (double)audio_done / AUDIO_RATE,
+        (double)atomic_load(&g_stall_ns) / 1e9, (double)dropped / AUDIO_RATE);
     return NULL;
 }
 
@@ -351,6 +382,14 @@ static bool setup(void) {
     SDL_CreateDirectory(dir);
     bool mkv = g_settings.rec_container == 1;
     char path[1200], when[64];
+    if (g_pick_path[0]) {  // (a file the player picked: its type from its name, .mp4 added to a name without one)
+        const char *dot = strrchr(g_pick_path, '.'), *sep = strrchr(g_pick_path, '/'), *bs = strrchr(g_pick_path, '\\');
+        if (bs > sep) sep = bs;
+        bool ext = dot && dot > (sep ? sep : g_pick_path);
+        mkv = ext && !SDL_strcasecmp(dot, ".mkv");
+        snprintf(path, sizeof path, "%s%s", g_pick_path, ext && (mkv || !SDL_strcasecmp(dot, ".mp4")) ? "" : ".mp4");
+        g_pick_path[0] = 0;
+    } else {
     time_t now = time(NULL);
     strftime(when, sizeof when, "%Y-%m-%d %H-%M-%S", localtime(&now));
     // the name's start (Settings > Recording > File name starts with), without characters a file name can't have
@@ -358,6 +397,7 @@ static bool setup(void) {
     snprintf(prefix, sizeof prefix, "%s", g_settings.rec_prefix[0] ? g_settings.rec_prefix : "LM2 Recording");
     for (char *p = prefix; *p; p++) if (strchr("\\/:*?\"<>|", *p) || (unsigned char)*p < 0x20) *p = '_';
     snprintf(path, sizeof path, "%s/%s %s.%s", dir, prefix, when, mkv ? "mkv" : "mp4");
+    }
     fps = g_settings.rec_fps == 1 ? 30 : 60;
     // Resolution: a 16:9 video of that size whatever the window's (encode_slot fits the window in, with black bars
     // where its shape differs); 0, the window's size in older settings, is 1080p
@@ -419,7 +459,11 @@ static bool setup(void) {
         remove(path);
         return false;
     }
-    snprintf(g_last_file, sizeof g_last_file, "%s", path + strlen(dir) + 1);
+    {   // (the name alone: in the save folder, or the file the player picked anywhere)
+        const char *name = path;
+        for (const char *p = path; *p; p++) if (*p == '/' || *p == '\\') name = p + 1;
+        snprintf(g_last_file, sizeof g_last_file, "%s", name);
+    }
     snprintf(g_encoder_name, sizeof g_encoder_name, "%s", vc->name);
     LOG("[rec] recording to %s: %dx%d at %d fps, %s, CQ %d, speed %d%s\n", path, w, h, fps, vc->name, g_settings.rec_cq,
         g_settings.rec_speed, actx ? ", with sound" : "");
@@ -439,6 +483,14 @@ bool recorder_start(void) {
     }
     pthread_mutex_unlock(&g_lock);
     return ok;
+}
+
+bool recorder_start_to(const char *path) {
+    if (!path || !path[0] || recorder_active()) return false;
+    snprintf(g_pick_path, sizeof g_pick_path, "%s", path);
+    if (recorder_start()) return true;
+    g_pick_path[0] = 0;
+    return false;
 }
 
 void recorder_stop(void) {

@@ -880,6 +880,14 @@ static void SDLCALL rec_folder_picked(void *, const char *const *files, int) {
     for (char *p = g_settings.rec_dir; *p; p++) if (*p == '\\') *p = '/';
     settings_save();
 }
+// Record to a file: the save dialog's pick (its callback may come on another thread), started by the tab's next frame
+static char rec_pick[1200];
+static std::atomic<bool> rec_picked;
+static void SDLCALL rec_file_picked(void *, const char *const *files, int) {
+    if (!files || !files[0] || rec_picked.load()) return;  // (cancelled)
+    snprintf(rec_pick, sizeof rec_pick, "%s", files[0]);
+    rec_picked.store(true);
+}
 static void tab_recording(void) {
     static const char *const codecs[] = {LN("H.264"), LN("H.265 (HEVC)")};
     static const char *const encoders[] = {LN("Auto"), LN("NVIDIA GPU (NVENC)"), LN("AMD GPU (AMF)"), LN("Intel GPU (Quick Sync)"),
@@ -900,9 +908,29 @@ static void tab_recording(void) {
     opt_section("Recording");
     opt_button_next();
     if (opt_action(on ? "Stop recording" : "Start recording", "",
-                   "Records the game, without the menu, frame by frame. F8 starts and stops it at any time.")) {
+                   "Records every frame of the game, without the menu. F8 starts and stops it at any time.")) {
         recorder_toggle();
         if (recorder_active()) set_open(false);  // (back to the game: the recording starts there)
+    }
+    if (rec_picked.exchange(false) && !on && recorder_start_to(rec_pick)) set_open(false), on = true;
+    if (!on) {  // (a save dialog first, at the save folder with the usual name: the file's type from the name picked)
+        opt_button_next();
+        if (opt_action("Record to a file", "", "Pick the file and its type (MP4 or MKV) first, then record.")) {
+            static const SDL_DialogFileFilter types[] = {{"MP4 video", "mp4"}, {"MKV video", "mkv"}};
+            char start[1400], when[64];
+            time_t now = time(NULL);
+            strftime(when, sizeof when, "%Y-%m-%d %H-%M-%S", localtime(&now));
+            const char *dir = recorder_dir();
+            bool abs = dir[0] == '/' || (dir[0] && dir[1] == ':');
+            SDL_CreateDirectory(dir);
+            snprintf(start, sizeof start, "%s%s%s/%s %s.%s", abs ? "" : rt_data_root(), abs ? "" : "/", dir,
+                     g_settings.rec_prefix[0] ? g_settings.rec_prefix : "LM2 Recording", when,
+                     g_settings.rec_container == 1 ? "mkv" : "mp4");
+#ifdef _WIN32
+            for (char *p = start; *p; p++) if (*p == '/') *p = '\\';
+#endif
+            SDL_ShowSaveFileDialog(rec_file_picked, NULL, SDL_GetKeyboardFocus(), types, 2, start);
+        }
     }
     char status[600];
     if (on) {
