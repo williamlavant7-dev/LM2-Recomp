@@ -47,6 +47,7 @@ extern "C" {
 void input_reset(void);
 extern "C" int game_in_play(void);  // hle/game_state.c
 void input_apply_background(void);  // hle/input.c (the General tab's Allow background inputs)
+void input_pick_pad(void);          // hle/input.c (the General tab's Controller)
 void controls_tab_draw(float scale);  // controls_ui.mm
 void touch_tab_draw(float scale);     // controls_ui.mm (touch screens)
 bool controls_ui_took_back(void);
@@ -1538,6 +1539,11 @@ static void general_draw(float scale) {
                                   "Controllers keep working while another window is in front. macOS may ask for Input "
                                   "Monitoring permission."))
         input_apply_background(), settings_save();
+    static const char *const pad_slots[] = {"Any", "1st", "2nd", "3rd", "4th"};
+    if (!PLAT_TOUCH && opt_choice("Controller", &g_settings.pad_slot, pad_slots, 5, 0,
+                                  "Which controller this copy of the game reads. Two copies on one PC: give each its "
+                                  "own."))
+        input_pick_pad(), settings_save();
     opt_end();
 }
 

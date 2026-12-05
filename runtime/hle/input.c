@@ -363,7 +363,8 @@ void input_cursor_event(const SDL_Event *e) {
 // default there; the player opts in here.)
 SDL_JoystickID input_active_pad(void) { return pad ? SDL_GetGamepadID(pad) : 0; }
 void input_apply_background(void) {
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, g_settings.bg_input ? "1" : "0");
+    // (a copy with its own controller reads it while the other copy's window is in front: pad_allowed)
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, g_settings.bg_input || g_settings.pad_slot ? "1" : "0");
 }
 
 // A controller SDL has no mapping for (on macOS e.g. a generic Bluetooth HID pad, such as a phone app posing as one)
@@ -520,9 +521,22 @@ static void motion_use(SDL_Gamepad *old) {
     if (pad) LOG("[input] motion: %s\n", live ? "gyro and accelerometer" : "none (held still and level)");
 }
 
+// Settings > General > Controller: two copies on one PC in Local Play, a player each. Both copies saw every
+// controller and took the one pressed last, so with background inputs on both players moved both Luigis, and with
+// them off both moved the Luigi of the window in front. 0: any controller, as above; N: only the Nth connected one, in
+// the order SDL lists them (the same in both copies), read with the window in the background too.
+static bool pad_allowed(SDL_JoystickID id) {
+    if (!g_settings.pad_slot) return true;
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&n);
+    bool ok = ids && g_settings.pad_slot <= n && ids[g_settings.pad_slot - 1] == id;
+    SDL_free(ids);
+    return ok;
+}
+
 static void use_pad(SDL_JoystickID id, const char *why) {
     SDL_Gamepad *g = SDL_GetGamepadFromID(id);
-    if (!g || g == pad) return;
+    if (!g || g == pad || !pad_allowed(id)) return;
     SDL_Gamepad *old = pad;
     if (pad) {
         led_restore("controller changed");
@@ -559,6 +573,24 @@ static void open_pad(SDL_JoystickID id) {
 #else
     if (!pad) use_pad(id, "");
 #endif
+}
+
+// The Controller setting changed (menu.mm): let go of a controller it no longer allows, and take the one it names.
+void input_pick_pad(void) {
+    input_apply_background();
+    if (pad && !pad_allowed(SDL_GetGamepadID(pad))) {
+        led_restore("controller changed");
+        SDL_RumbleGamepad(pad, 0, 0, 0);
+        rumble_last_lo = rumble_last_hi = 0, rumble_warned = false;
+        pad = NULL;
+        motion_use(NULL);
+    }
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&n);
+    for (int i = 0; ids && i < n && !pad; i++) use_pad(ids[i], " (Controller setting)");
+    SDL_free(ids);
+    note_family();
+    recompute_pad();
 }
 
 bool input_gamepad_connected(void) { return pad != NULL; }
@@ -627,6 +659,7 @@ void input_handle_event(const SDL_Event *e) {
         break;
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        if (e->gbutton.which != TEST_DEVICE && !pad_allowed(e->gbutton.which)) break;  // (the other copy's controller)
         if (e->gbutton.down && e->gbutton.which != TEST_DEVICE && !host_test) use_pad(e->gbutton.which, " (switched)");
         if (pad && e->gbutton.which != TEST_DEVICE && e->gbutton.which != SDL_GetGamepadID(pad)) break;  // (another pad)
         if (e->gbutton.down && !host_test) touch_pad_used();  // (the touch controls hide)
@@ -637,6 +670,7 @@ void input_handle_event(const SDL_Event *e) {
         recompute_pad();
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (e->gaxis.which != TEST_DEVICE && !pad_allowed(e->gaxis.which)) break;  // (the other copy's controller)
         if (!host_test && abs(e->gaxis.value) > 24000 && pad_at_rest()
 #ifdef __ANDROID__
             && (!pad || pad_rank(e->gaxis.which) >= pad_rank(SDL_GetGamepadID(pad)))  // (not to a lesser device's axis)
