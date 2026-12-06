@@ -9,7 +9,7 @@ README's "Linux and macOS" section says what was checked. aarch64 builds compile
     ./LM2.Recomp-<version>-linux-x86_64.AppImage
 
 Needs: glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, Arch, SteamOS, ...), a Vulkan 1.3 driver (Mesa
-RADV / ANV / NVK, or NVIDIA's) and a CPU with AVX2.
+RADV / ANV / NVK, or NVIDIA's) and a CPU with SSE4.2 (faster with AVX2).
 
 The first time, the start screen asks for the folder with your own extracted game files (`exefs/` and `romfs/`),
 copies them into the data folder and builds the game code from them (once, with a progress bar).

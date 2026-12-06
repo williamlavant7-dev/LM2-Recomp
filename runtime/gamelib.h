@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cpu.h"
@@ -45,8 +46,23 @@ static inline bool gamelib_full_id_for(const char *id, const char *game_dir, cha
     for (int i = 0; i < 8 && n + 2 < (int)size; i++) n += snprintf(out + n, size - n, "%02X", hdr[0x40 + i]);
     return true;
 }
+// An x86-64 CPU without AVX2, FMA or BMI2 (issue #4): the game code is built for x86-64-v2 on it (runtime/gamebuild.c
+// gamebuild_cflags), and its id ends in "v2", so a build for one kind of CPU is never loaded on the other (a data
+// folder moved to another PC is rebuilt instead). LARECOMP_X86_64_V2=1 (test): as on such a CPU.
+static inline bool gamelib_cpu_v2(void) {
+#if defined(__x86_64__) && !PLAT_IOS
+    const char *e = getenv("LARECOMP_X86_64_V2");
+    if (e && *e && strcmp(e, "0")) return true;
+    __builtin_cpu_init();
+    return !(__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2"));
+#else
+    return false;
+#endif
+}
 static inline bool gamelib_full_id(const char *game_dir, char *out, size_t size) {
-    return gamelib_full_id_for(GAMELIB_ID, game_dir, out, size);
+    char id[64];
+    snprintf(id, sizeof id, "%s%s", GAMELIB_ID, gamelib_cpu_v2() ? "v2" : "");
+    return gamelib_full_id_for(id, game_dir, out, size);
 }
 
 typedef struct {

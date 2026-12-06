@@ -602,11 +602,22 @@ static void add_unit(Units *us, const char *src, const char *work, const char *s
     u->bytes = stat(src, &st) == 0 ? (unsigned long long)st.st_size : 0;
 }
 
-// The flags the game code was built with (GAMELIB_CFLAGS, part of its id). zig cc reads -march=<cpu> with its own CPU
-// names (x86_64_v3) and takes "-<feature>" off the end, so x86-64-v3 would be CPU "x86": the same CPU as -mcpu there.
+// The flags the game code is built with on this machine (part of the build cache's spec): GAMELIB_CFLAGS, with
+// -march=x86-64-v2 in place of x86-64-v3 on a CPU without AVX2 / FMA / BMI2 (gamelib_cpu_v2, issue #4). The lifted
+// FP code then calls the C library's fma for the guest's fused multiply-adds: slower, but rounded the same.
+static const char *gamebuild_cflags(void) {
+    static char buf[1024];
+    snprintf(buf, sizeof buf, "%s", GAMELIB_CFLAGS);
+    char *v3 = strstr(buf, "-march=x86-64-v3");
+    if (v3 && gamelib_cpu_v2()) v3[strlen("-march=x86-64-v")] = '2';
+    return buf;
+}
+
+// zig cc reads -march=<cpu> with its own CPU names (x86_64_v3) and takes "-<feature>" off the end, so x86-64-v3 would
+// be CPU "x86": the same CPU as -mcpu there.
 static void add_cflags(Args *a, const Tools *t) {
     char buf[1024];
-    snprintf(buf, sizeof buf, "%s", t->ios ? GAMELIB_IOS_CFLAGS : GAMELIB_CFLAGS);
+    snprintf(buf, sizeof buf, "%s", t->ios ? GAMELIB_IOS_CFLAGS : gamebuild_cflags());
     for (char *f = strtok(buf, " "); f; f = strtok(NULL, " ")) {
         if (t->zig && !strncmp(f, "-march=", 7)) {
             char cpu[128];
@@ -647,7 +658,8 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     if (!registered) registered = true, atexit(end_all);
     g_killed = false, g_cfg_stopped = false;
     bool ios = o->target == GAMEBUILD_IOS;
-    if (!gamelib_full_id_for(ios ? GAMELIB_IOS_ID : GAMELIB_ID, game_dir, g_full_id, sizeof g_full_id)) {
+    if (!(ios ? gamelib_full_id_for(GAMELIB_IOS_ID, game_dir, g_full_id, sizeof g_full_id)
+              : gamelib_full_id(game_dir, g_full_id, sizeof g_full_id))) {
         snprintf(why, why_size, LN("the game files' exefs/main is missing or unreadable"));
         return false;
     }
@@ -688,7 +700,7 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     const char *inputs[] = {input_paths[2], input_paths[3], input_paths[4], input_paths[5], input_paths[6], t.cc};
     // The compiler's contents identify it, so relocating the app does not discard reusable objects.
     snprintf(spec, sizeof spec, "LASBUILD3\n%s\n%s\n%s\nzig=%d pointer=%d%s%s\n", GAMELIB_BASE_ID,
-             ios ? GAMELIB_IOS_CFLAGS : GAMELIB_CFLAGS, ios ? "ios" : GAMELIB_SHARED, t.zig, (int)sizeof(void *),
+             ios ? GAMELIB_IOS_CFLAGS : gamebuild_cflags(), ios ? "ios" : GAMELIB_SHARED, t.zig, (int)sizeof(void *),
              ios ? " target=" : t.zig && ZIG_TARGET[0] ? " target=" : "",  // (+ the target: objects from before
              ios ? "aarch64-ios" : t.zig ? ZIG_TARGET : "");                  // it are rebuilt once)
     if (o->progress) o->progress(0, LN("Checking completed build files..."));

@@ -558,14 +558,13 @@ bool plat_cli_write(const char *s, size_t n) { return cli_write(s, n, g_log_path
 bool plat_cli_tty(void) { return g_cli_isatty && g_log_path[0]; }
 
 #if defined(__x86_64__)
-// The recompiled game code is built for x86-64-v3 (Makefile GENARCH: AVX2, FMA, BMI2): say so instead of crashing
-// with an illegal instruction on an older CPU. Without a terminal also in a message box, as on Windows: the log line
+// The recompiled game code is built for x86-64-v3 (Makefile GENARCH: AVX2, FMA, BMI2), or for x86-64-v2 on a CPU without
+// those (gamelib_cpu_v2, issue #4): say so instead of crashing with an illegal instruction on a CPU older than that. Without a terminal also in a message box, as on Windows: the log line
 // alone looks like the app never started.
 static void require_cpu(void) {
     __builtin_cpu_init();
-    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2")) return;
-    static const char msg[] = "LM2 Recomp needs a CPU with AVX2 (Intel Haswell / 2013 or newer, AMD Excavator / Zen or "
-                              "newer).";
+    if (__builtin_cpu_supports("sse4.2") && __builtin_cpu_supports("popcnt") && __builtin_cpu_supports("ssse3")) return;
+    static const char msg[] = "LM2 Recomp needs a CPU with SSE4.2 (Intel Nehalem / 2008 or newer, AMD Bulldozer / 2011 or newer).";
     fprintf(stderr, "FATAL: %s\n", msg);
     if (g_log_path[0]) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "LM2 Recomp", msg, NULL);
     exit(1);

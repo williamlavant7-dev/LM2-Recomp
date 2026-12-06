@@ -49,7 +49,7 @@ Known issues:
 ## Linux and macOS (experimental)
 
 - **Linux (x86-64):** download **LM2.Recomp-<version>-linux-x86_64.AppImage**, make it executable
-  (`chmod +x`) and run it. Needs a Vulkan 1.3 graphics driver and a CPU with AVX2. The first time, pick your game
+  (`chmod +x`) and run it. Needs a Vulkan 1.3 graphics driver and a CPU with SSE4.2. The first time, pick your game
   files' folder (with `exefs` and `romfs`), as on Windows. Saves, settings and the log (`lm2recomp.log`) are in
   `~/.local/share/lm2recomp`. Tested so far only in WSL on Windows with software graphics: the title screen, the file
   select and loading a save into the mission select work. More: [docs/linux.md](docs/linux.md).
@@ -104,7 +104,8 @@ Clear Join address and Relay server to play on your own network again.
 
 ## System requirements
 
-- Windows 10 or 11, x86-64, a CPU with AVX2 (Intel Haswell / 2013 or newer, AMD Zen or newer)
+- Windows 10 or 11, x86-64, a CPU with SSE4.2 (Intel Nehalem / 2008 or newer, AMD Bulldozer / 2011 or newer). Without
+  AVX2 (older than Intel Haswell / AMD Zen) the game code is built for your CPU and runs slower.
 - A GPU with Vulkan 1.3 (NVIDIA, AMD or Intel, with a current driver)
 - About 8 GB of free space
 - Your own game files of *Luigi's Mansion 2 HD* for Switch: the `exefs` and `romfs` folders
