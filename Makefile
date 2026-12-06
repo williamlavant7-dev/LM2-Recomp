@@ -440,6 +440,7 @@ dist:
 	cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h runtime/a32.h tools/gamelib_entry.c \
 	    runtime/hle/hle_symbols.txt "$(DF)/gamelib-src/"
 	cp docs/icon/icon_1024.png "$(DF)/icon.png"
+	cp recomplauncher.json "$(DIST)/"  # (RecompLauncher: how to set the game up, start it and find its saves)
 	cp third_party/fonts/Baloo2/Baloo2-SemiBold.ttf "$(DF)/"  # (start screen font, OFL)
 	cp third_party/fonts/Baloo2/OFL.txt "$(DF)/Baloo2-OFL.txt"
 	cp third_party/fonts/DejaVu/DejaVuSans.ttf third_party/fonts/DejaVu/DejaVuSans-Bold.ttf "$(DF)/"  # (last-resort fonts, free license)

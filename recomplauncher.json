@@ -1,0 +1,78 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "LM2 Recomp",
+  "repo": "williamlavant7-dev/LM2-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Luigi's Mansion 2 HD game files (the folder with exefs and romfs)",
+      "help": "They're copied into the game's folder, so you can delete yours afterwards.",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "exefs/main", "ids": ["010048701995E000"] }
+    }
+  ],
+  "start": {
+    "program": ["files/lm2recomp.exe"]
+  },
+  "prepare": {
+    "program": ["files/lm2recomp.exe"],
+    "args": ["--prepare", "--game={input:game}"],
+    "label": "Building the game code from your game files (20 to 60 minutes, once)",
+    "done": ["{data}/prepare.done"],
+    "keeps_copy": true
+  },
+  "saves": ["{data}/save"],
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{data}/lm2recomp.ini" }] }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen",
+      "label": "Full Screen",
+      "choices": [
+        { "label": "Off", "set": { "fullscreen": "0" } },
+        { "label": "On", "set": { "fullscreen": "1" } }
+      ],
+      "defaults": { "fullscreen": "0" }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "help": "What the game draws at.",
+      "choices": [
+        { "label": "Default", "set": { "resolution": "auto" } },
+        { "label": "720p", "set": { "resolution": "720p" } },
+        { "label": "1080p", "set": { "resolution": "1080p" } },
+        { "label": "1440p", "set": { "resolution": "1440p" } },
+        { "label": "Match Window", "set": { "resolution": "match" } }
+      ],
+      "defaults": { "resolution": "auto" }
+    },
+    {
+      "id": "frame_rate",
+      "label": "Frame Rate",
+      "choices": [
+        { "label": "30", "set": { "frame_rate": "30" } },
+        { "label": "60", "set": { "frame_rate": "60" } },
+        { "label": "120", "set": { "frame_rate": "120" } },
+        { "label": "144", "set": { "frame_rate": "144" } },
+        { "label": "240", "set": { "frame_rate": "240" } },
+        { "label": "360", "set": { "frame_rate": "360" } },
+        { "label": "Unlocked", "set": { "frame_rate": "unlocked" } }
+      ],
+      "defaults": { "frame_rate": "60" }
+    }
+  ],
+  "folders": {
+    "game": [{ "path": "{data}" }],
+    "logs": [{ "path": "{install}/files" }],
+    "mods": [{ "path": "{data}/mods" }]
+  },
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } }
+  }
+}

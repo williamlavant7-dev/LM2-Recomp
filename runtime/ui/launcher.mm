@@ -469,7 +469,9 @@ static const char *const PICK_FOLDER_HINT = LN("Choose the folder that has the g
 
 // Setup failures: a short headline and what to do next (also LARECOMP_LAUNCHER_SHOT=<f>:fail<1-6>, screenshots)
 enum { FAIL_NOT_FOUND = 1, FAIL_UNUSABLE, FAIL_COPY, FAIL_VERSION, FAIL_MISSING, FAIL_BUILD };
+static int g_fail_kind;  // (the last failure's: launcher_prepare tells RecompLauncher which pick was wrong)
 static void set_failure(int k, int have = -1, const char *reason = NULL) {
+    g_fail_kind = k;
     static const char *const head[] = {"", LN("No game files found in that folder"),
                                        LN("Those are game packages, not game files"), LN("Setup didn't finish"),
                                        LN("Wrong version of the game"), LN("Your game files are incomplete"),
@@ -511,6 +513,7 @@ static bool build_id_ok(const std::string &exefs) {
 }
 // Wrong version: the failure, its hint with the build ID
 static void set_version_failure(const std::string &exefs) {
+    g_fail_kind = FAIL_VERSION;
     set_job(LN("Wrong version of the game"), true, version_hint(exefs));
 }
 
@@ -593,6 +596,7 @@ static bool build_game_code(void) {
     return ok;
 }
 
+static bool g_cli_setup;  // (launcher_prepare: no window, no GPU device)
 static void *extract_thread(void *) {
     stop_background_prep();
     std::string src;
@@ -678,7 +682,7 @@ check:
     {
         game_files_changed();
         std::string why = check_game_files(g_root);
-        if (why.empty()) prepare_shaders();  // (the GPU device is up: the start screen draws with it)
+        if (why.empty() && !g_cli_setup) prepare_shaders();  // (the GPU device is up: the start screen draws with it)
         if (why.empty() && files_changed(g_root)) set_job(CHANGED_HEAD, true, CHANGED_HINT);  // (playable all the same)
         else if (why.empty()) set_job(LN("Game files ready."));
 #if PLAT_IOS
@@ -696,6 +700,61 @@ done:
     g_busy = false;
     pthread_mutex_unlock(&g_lock);
     return NULL;
+}
+
+// ------------------------------------------------------------------ RecompLauncher's setup step
+// recomplauncher.json "prepare" (main.c: --prepare [--game=<folder>]). No window, nothing asked: the setup the start
+// screen does (extract_thread: copy the player's game files into root, build the game code), its progress printed as
+// "progress <0..1> <text>" lines for the launcher, and "wrong-input game <why>" when the picked folder isn't LM2 HD's
+// game files, which sends the player back to that pick. Without game it builds from the files already there (a new
+// release: "keeps_copy"). prepare.done is written last, so a cut-off build never counts. Returns the exit code.
+static void prep_say(const std::string &line) {
+    fprintf(stderr, "[prepare] %s\n", line.c_str());
+    std::string l = line + "\n";
+    if (!plat_cli_write(l.c_str(), l.size())) fputs(l.c_str(), stdout), fflush(stdout);
+}
+
+extern "C" int launcher_prepare(const char *root, const char *game) {
+    g_root = root;
+    g_cli_setup = true;
+    remove("prepare.done");
+    mkdir("mods", 0755);  // (recomplauncher.json's Open Mods Folder button)
+    if (!game && check_copied_files(g_root).empty() && gamelib_present(root)) {
+        prep_say("progress 1 Already built");
+    } else {
+        if (!game && !check_copied_files(g_root).empty()) {
+            prep_say("wrong-input game Choose your Luigi's Mansion 2 HD game files: the folder that has its exefs and "
+                     "romfs folders in it.");
+            return 2;
+        }
+        g_src = game ? game : "";
+        g_busy = true;
+        pthread_t th;
+        pthread_create(&th, NULL, extract_thread, NULL);
+        std::string said;
+        for (bool busy = true; busy;) {
+            SDL_Delay(250);
+            pthread_mutex_lock(&g_lock);
+            busy = g_busy;
+            std::string job = g_job;
+            pthread_mutex_unlock(&g_lock);
+            char line[400];
+            snprintf(line, sizeof line, "progress %.3f %s", extract_progress(), job.c_str());
+            if (busy && said != line) prep_say(said = line);
+        }
+        pthread_join(th, NULL);
+        if (g_job_failed || !check_game_files(g_root).empty()) {
+            std::string why = g_job + (g_job_hint.empty() ? "" : ". " + g_job_hint);
+            bool wrong = g_fail_kind == FAIL_NOT_FOUND || g_fail_kind == FAIL_UNUSABLE || g_fail_kind == FAIL_VERSION ||
+                         g_fail_kind == FAIL_MISSING;
+            prep_say((wrong ? "wrong-input game " : "") + why);
+            return wrong ? 2 : 1;
+        }
+        prep_say("progress 1 Built");
+    }
+    FILE *f = fopen("prepare.done", "wb");
+    if (f) fprintf(f, "%s\n", LARECOMP_VERSION), fclose(f);
+    return f ? 0 : 1;
 }
 
 // ------------------------------------------------------------------ folder dialog (SDL calls back on any thread)
@@ -2148,7 +2207,7 @@ extern "C" void launcher_run(const char *root) {
     plat_touch_shortcuts_sync();  // (seeds added or deleted outside the app since the last run)
 #endif
     static bool update_checked;  // (once per launch, not again after a "Title screen" reboot)
-    if (!update_checked && !getenv("LARECOMP_NO_UPDATE_CHECK")) {
+    if (!update_checked && !getenv("LARECOMP_NO_UPDATE_CHECK") && !getenv("RECOMPLAUNCHER")) {  // (RecompLauncher updates it)
         update_checked = true;
         pthread_t t;
         if (pthread_create(&t, NULL, update_thread, NULL) == 0) pthread_detach(t);

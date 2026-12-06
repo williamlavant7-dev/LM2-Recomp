@@ -366,6 +366,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)  // (a command-line run: its lines to the terminal as well as the log)
         if (!strcmp(argv[i], "--build-ios")) { plat_cli_begin(); break; }
 #endif
+    for (int i = 1; i < argc; i++)  // (RecompLauncher's setup step: its lines to the launcher as well as the log)
+        if (!strcmp(argv[i], "--prepare")) { plat_cli_begin(); break; }
     plat_init();
 #ifdef LARECOMP_DYN_BASE
     LOG("[boot] guest window %llx-%llx (moving: rt.h)\n", (unsigned long long)GUEST_LO, (unsigned long long)GUEST_HI);
@@ -390,10 +392,14 @@ int main(int argc, char **argv) {
     bool no_launcher = nl && *nl && strcmp(nl, "0");
     bool skip_launcher = no_launcher || getenv("LARECOMP_INPUT");  // tests boot straight in
     if (getenv("LARECOMP_FORCE_LAUNCHER")) skip_launcher = false;  // (test: the start screen, then the scripted input)
-    static char arg_root[4096], arg_kit[4096];  // (>= PATH_MAX: Bionic's fortified realpath checks it)
-    bool build_ios = false;
+    static char arg_root[4096], arg_kit[4096], arg_game[4096];  // (>= PATH_MAX: Bionic's fortified realpath checks it)
+    bool build_ios = false, prepare = false;
+    const char *prep_game = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--play")) skip_launcher = true;
+        else if (!strcmp(argv[i], "--prepare")) prepare = true;  // [--game=<folder>]: RecompLauncher's setup step
+        else if (!strncmp(argv[i], "--game=", 7) && argv[i][7])  // (resolved before the data folder is entered)
+            prep_game = realpath(argv[i] + 7, arg_game) ? arg_game : argv[i] + 7;
         else if (!strcmp(argv[i], "--build-ios")) {  // <kit.laskit> [game files]: the iOS app, then exit
             build_ios = true;
             if (i + 1 < argc && !realpath(argv[++i], arg_kit)) snprintf(arg_kit, sizeof arg_kit, "%s", argv[i]);
@@ -412,6 +418,12 @@ int main(int argc, char **argv) {
 #endif
     // The release's instructions: exefs/ and romfs/ next to lm2recomp.exe (the data folder) - or in extracted/ as before
     if (!strcmp(root, "extracted") && access("extracted/exefs/main", 0) != 0 && access("exefs/main", 0) == 0) root = ".";
+    if (prepare) {  // (runtime/ui/launcher.mm)
+        extern int launcher_prepare(const char *root, const char *game);
+        int r = launcher_prepare(root, prep_game);
+        fflush(stdout), fflush(stderr);
+        return r;
+    }
     // (the start screen sets the game files up - picks the folder, checks it's LM2 HD, builds the game code from it -
     // and is the title screen after that: Play, Settings)
     for (bool title = !skip_launcher;;) {
